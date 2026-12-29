@@ -33,6 +33,7 @@ INSTALL_FILES = (
     "install_lifecycle.ps1",
     "check_installation.py",
     "register_command.py",
+    "sync_skills.py",
     "update_worker.py",
     "uv-checksums.txt",
     "uv-version.txt",
