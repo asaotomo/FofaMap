@@ -17,12 +17,15 @@ sys.path.insert(0, str(ROOT))
 
 
 def save_language(language: str, *, root: Path = ROOT) -> Path:
-    from config import _default_read_path, config_write_path
+    from config import config_paths
 
     if language not in {"zh", "en"}:
         raise ValueError("Language must be zh or en")
-    existing = _default_read_path(dict(os.environ))
-    target = existing if existing.is_file() else config_write_path(cwd=root)
+    existing, target = config_paths(cwd=root)
+    if existing != target:
+        # Do not change a read-only legacy file, or mask it with a language-only file.
+        print("保留旧配置，请在设置中确认迁移。" if language == "zh" else "Kept legacy settings. Confirm migration in Settings.")
+        return existing
     data = {}
     if target.is_file():
         try:

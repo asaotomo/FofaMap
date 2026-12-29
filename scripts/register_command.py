@@ -9,6 +9,7 @@ import os
 import shlex
 import shutil
 import subprocess
+import sys
 import tempfile
 from pathlib import Path
 
@@ -116,6 +117,7 @@ def register(root: Path, *, home: Path | None = None, windows: bool | None = Non
             update_profile(home / ".config/fish/config.fish", bin_dir, fish=True)
     os.environ["PATH"] = prepend_path(os.environ.get("PATH", ""), str(bin_dir), windows=windows)
     record_installation(root, target)
+    (root / ".venv/.fofamap-local").unlink(missing_ok=True)
     print(f"Command registered and checked: {target}")
     print("Open a new terminal, then run: fofamap")
     return target
@@ -124,4 +126,17 @@ def register(root: Path, *, home: Path | None = None, windows: bool | None = Non
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--root", type=Path, default=Path(__file__).resolve().parents[1])
-    register(parser.parse_args().root.resolve())
+    parser.add_argument("--local-only", action="store_true", help="Record the local launcher without changing the user's command or PATH")
+    args = parser.parse_args()
+    root = args.root.resolve()
+    if args.local_only:
+        entry = root / (".venv/Scripts/fofamap.exe" if os.name == "nt" else ".venv/bin/fofamap")
+        record_installation(root, entry)
+        (root / ".venv/.fofamap-local").touch()
+    else:
+        register(root)
+    # Shared final step for installation, repair and the update worker.
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+    from scripts.sync_skills import sync_installed
+
+    sync_installed(root, local_only=args.local_only)

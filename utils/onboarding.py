@@ -27,12 +27,19 @@ def first_run() -> bool:
 
 
 def setup(edit_account: Callable[[], int], edit_model: Callable[[], int], *, force: bool = False) -> bool:
-    initial = first_run()
-    section(t("账号与模型配置引导", "Account and model setup"), t("第 1/2 步 · FOFA 账号", "Step 1/2 · FOFA account"))
+    initial = first_run() or not settings.fofa.api_key
     if not ensure_account(edit_account, configure_first=initial or force):
         return False
-    section(t("账号与模型配置引导", "Account and model setup"), t("第 2/2 步 · AI 模型（可选）", "Step 2/2 · AI model (optional)"))
-    return ensure_model(edit_model, first_run=initial or force or not (settings.routing.planner or settings.routing.default))
+    if not initial and not force:
+        return True
+    section(t("设置向导 · 2/2", "Setup · 2/2"), t("AI 模型（可选）", "AI model (optional)"))
+    if force and (settings.routing.planner or settings.routing.default):
+        from utils import prompts
+
+        change = prompts.confirm(t("修改已配置的 AI 模型？", "Edit the saved AI model?"), default=False).ask()
+        if change is None or (change and edit_model() == 130):
+            return False
+    return ensure_model(edit_model, first_run=initial or force)
 
 
 async def check_account() -> None:
@@ -50,7 +57,9 @@ async def check_model() -> None:
         provider = registry.get(name)
         provider._api_key()
         models = await asyncio.wait_for(provider.discover_models(), timeout=15)
-        if provider.profile.model and models and provider.profile.model not in models:
+        if not models:
+            raise ProviderError("Empty model catalog", code="model_catalog_unavailable")
+        if provider.profile.model and provider.profile.model not in models:
             raise ProviderError("The configured model is absent from the provider catalog", code="model_not_found")
     finally:
         await registry.aclose()
@@ -60,17 +69,6 @@ def ensure_account(edit: Callable[[], int], *, configure_first: bool = False) ->
     from utils import prompts
 
     if not settings.fofa.api_key or configure_first:
-        heading = (
-            t("首次使用 · 配置 FOFA 账号", "First run · Set up your FOFA account")
-            if first_run() else t("配置 FOFA 账号", "Set up your FOFA account")
-        )
-        section(heading)
-        console.print(
-            t(
-                "请先填写 FOFA API Key。邮箱可选，保存后会立即验证。",
-                "Enter your FOFA API key first. Email is optional; the saved key is verified immediately.",
-            )
-        )
         if edit() == 130 or not settings.fofa.api_key:
             return False
     while True:
@@ -86,13 +84,15 @@ def ensure_account(edit: Callable[[], int], *, configure_first: bool = False) ->
                 t("FOFA 密钥无效或已过期，请重新配置。", "The FOFA key is invalid or expired. Please configure it again.")
                 if invalid else t("FOFA 暂时无法验证：", "FOFA could not be checked: ") + exc.code.value
             )
+            if exc.code == FofaErrorCode.TRANSPORT_ERROR:
+                notice = t("暂时无法连接 FOFA，请检查网络或稍后重试。", "Cannot reach FOFA. Check your connection or try again later.")
             console.print(f"[yellow]{notice}[/]")
             if invalid:
                 previous = (settings.fofa.email, settings.fofa.api_key)
                 if edit() == 130 or previous == (settings.fofa.email, settings.fofa.api_key):
                     return False
                 continue
-        except (TimeoutError, OSError):
+        except (asyncio.TimeoutError, OSError):
             console.print(f"[yellow]{t('FOFA 连接超时或网络不可用。', 'FOFA timed out or the network is unavailable.')}[/]")
         from questionary import Choice
 
@@ -154,6 +154,6 @@ def ensure_model(edit: Callable[[], int], *, required: bool = False, first_run: 
             )
             console.print(f"[yellow]{notice}[/]")
             return True
-        except (TimeoutError, OSError):
+        except (asyncio.TimeoutError, OSError):
             console.print(f"[yellow]{t('模型检查超时，可先使用 FOFA 查询。', 'Model check timed out. FOFA queries remain available.')}[/]")
             return True

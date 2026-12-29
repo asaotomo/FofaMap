@@ -13,7 +13,7 @@ MODEL_PRESETS: dict[str, dict[str, Any]] = {
         "protocol": "openai_responses",
         "base_url": "https://api.openai.com/v1",
         "api_key_env": "OPENAI_API_KEY",
-        "models": ["gpt-6.1-sol", "gpt-6-astra", "gpt-6.1-terra", "gpt-6-luna"],
+        "models": ["gpt-6.3-astra", "gpt-6.2-sol", "gpt-6-luna", "gpt-6.1-sol"],
     },
     "deepseek": {
         "protocol": "openai_chat",
@@ -26,7 +26,7 @@ MODEL_PRESETS: dict[str, dict[str, Any]] = {
         "protocol": "anthropic_messages",
         "base_url": "https://api.anthropic.com",
         "api_key_env": "ANTHROPIC_API_KEY",
-        "models": ["claude-opus-5-5", "claude-fable-5-1", "claude-sonnet-5-5", "claude-haiku-5-5"],
+        "models": ["claude-opus-5-6", "claude-fable-5-2", "claude-sonnet-5-6", "claude-haiku-5-5"],
     },
     "xai": {
         "protocol": "openai_chat",
@@ -38,37 +38,37 @@ MODEL_PRESETS: dict[str, dict[str, Any]] = {
         "protocol": "openai_chat",
         "base_url": "https://generativelanguage.googleapis.com/v1beta/openai",
         "api_key_env": "GEMINI_API_KEY",
-        "models": ["gemini-4-argon"],
+        "models": ["gemini-4-carbon", "gemini-4-neon", "gemini-helium", "gemini-4-hydrogen"],
     },
     "kimi": {
         "protocol": "openai_chat",
         "base_url": "https://api.moonshot.cn/v1",
         "api_key_env": "MOONSHOT_API_KEY",
-        "models": ["kimi-k3.1-pro", "kimi-k3.1-pro-highspeed", "kimi-k3"],
+        "models": ["kimi-k3.1-pro", "kimi-k3.2-flash", "kimi-k3.1-pro-highspeed", "kimi-k3"],
     },
     "minimax": {
         "protocol": "openai_chat",
         "base_url": "https://api.minimax.cn/v1",
         "api_key_env": "MINIMAX_API_KEY",
-        "models": ["MiniMax-M3.1-Flash", "MiniMax-M3"],
+        "models": ["MiniMax-M4", "MiniMax-M4-Highspeed", "MiniMax-M3.1-Flash"],
     },
     "mimo": {
         "protocol": "openai_chat",
         "base_url": "https://api.xiaomimimo.com/v1",
         "api_key_env": "MIMO_API_KEY",
-        "models": ["mimo-v2.6-pro", "mimo-v2.6-flash"],
+        "models": ["mimo-v2.6-pro", "mimo-v2.6-flash", "mimo-v2.6-pro-ultraspeed"],
     },
     "siliconflow": {
         "protocol": "openai_chat",
         "base_url": "https://api.siliconflow.cn/v1",
         "api_key_env": "SILICONFLOW_API_KEY",
-        "models": ["deepseek-ai/DeepSeek-V4-Flash", "deepseek-ai/DeepSeek-V4-Pro", "zai-org/GLM-5.2", "Pro/moonshotai/Kimi-K2.6"],
+        "models": ["deepseek-ai/DeepSeek-V4.1-Flash", "deepseek-ai/DeepSeek-V4-Pro", "zai-org/GLM-5.3", "Pro/moonshotai/Kimi-K2.6"],
     },
     "zhipu": {
         "protocol": "openai_chat",
         "base_url": "https://open.bigmodel.cn/api/paas/v4",
         "api_key_env": "ZHIPU_API_KEY",
-        "models": ["glm-5.3"],
+        "models": ["glm-5.4", "glm-5.3"],
     },
     "ollama": {
         "protocol": "ollama_native",
@@ -84,81 +84,123 @@ MODEL_PRESETS: dict[str, dict[str, Any]] = {
     },
 }
 
-PRESETS_CHECKED_AT = "2026-11-02"
+PRESETS_CHECKED_AT = "2026-12-27"
 RECOMMENDED_PROVIDER = "deepseek"
 MODEL_PRESETS = {RECOMMENDED_PROVIDER: MODEL_PRESETS[RECOMMENDED_PROVIDER],
                  **{name: spec for name, spec in MODEL_PRESETS.items() if name != RECOMMENDED_PROVIDER}}
 
 # Explicit facts from vendor documentation, not model-name pattern guesses.
 _REQUIRED_THINKING = {
+    "gpt-6.3-astra": ["low", "medium", "high", "xhigh", "max"],
+    "gpt-6.2-sol": ["low", "medium", "high", "xhigh", "max"],
+    "kimi-k3": ["low", "high", "max"],
+    "glm-5.4": ["low", "high", "max"],
+    "MiniMax-M4": ["low", "medium", "high", "xhigh", "max"],
+    "MiniMax-M4-Highspeed": ["low", "medium", "high", "xhigh", "max"],
     "gpt-6.1-sol": ["low", "medium", "high", "xhigh", "max"],
     "gpt-6-astra": ["low", "medium", "high", "xhigh", "max"],
     "kimi-k3.1-pro": ["low", "high", "max"],
     "kimi-k3.1-pro-highspeed": ["low", "high", "max"],
+    "kimi-k3.2-flash": ["low", "medium", "high", "xhigh", "max"],
     "glm-5.3": ["low", "high", "max"],
     "MiniMax-M3.1-Flash": ["low", "medium", "high", "xhigh", "max"],
 }
 _ADAPTIVE_THINKING = {
+    "claude-opus-5-6": ["low", "medium", "high", "max"],
+    "claude-fable-5-2": ["low", "medium", "high", "max"],
+    "claude-sonnet-5-6": ["low", "medium", "high"],
     "claude-opus-5-5": ["low", "medium", "high", "max"],
     "claude-fable-5-1": ["low", "medium", "high", "max"],
     "claude-sonnet-5-5": ["low", "medium", "high"],
     "claude-haiku-5-5": ["low", "medium", "high"],
 }
-_OLD_DEFAULTS = {
-    "openai": {"gpt-5.6", "gpt-5.6-sol", "gpt-5.6-terra", "gpt-5.6-luna"},
-    "anthropic": {"claude-opus-5", "claude-sonnet-5", "claude-fable-5"},
-    "kimi": {"kimi-k2.5", "kimi-k2.6"},
-    "minimax": {"MiniMax-M3"},
-    "mimo": {"mimo-v2.5", "mimo-v2.5-pro"},
-    "zhipu": {"glm-5.2"},
-    "xai": {"grok-4.6"},
+_LIMITS = {
+    "gpt-6.3-astra": (1050000, 128000),
+    "gpt-6.2-sol": (1050000, 128000),
+    "gemini-4-carbon": (1048576, 65536),
+    "gemini-4-neon": (1048576, 65536),
+    "gemini-4-hydrogen": (1048576, 65536),
+    "gemini-helium": (1048576, 65536),
+    "deepseek-flash": (1048576, 393216),
+    "deepseek-v4-pro": (1048576, 393216),
 }
 
 
 def preset_model_traits(model: str) -> dict[str, Any]:
+    traits: dict[str, Any] = {}
+    if model in _LIMITS:
+        traits["context_window"], traits["max_output_tokens"] = _LIMITS[model]
     if model in _ADAPTIVE_THINKING:
-        return {"thinking": True, "thinking_required": True, "thinking_mode": "adaptive", "effort": _ADAPTIVE_THINKING[model]}
-    if model in _REQUIRED_THINKING:
-        return {"thinking": True, "thinking_required": True, "thinking_mode": "required", "effort": _REQUIRED_THINKING[model]}
-    return {}
+        traits.update(thinking=True, thinking_required=True, thinking_mode="adaptive", effort=_ADAPTIVE_THINKING[model])
+    elif model in _REQUIRED_THINKING:
+        traits.update(thinking=True, thinking_required=True, thinking_mode="required", effort=_REQUIRED_THINKING[model])
+    elif model in {"deepseek-flash", "deepseek-v4-pro"}:
+        traits.update(thinking=True, effort=["low", "high", "max"])
+    elif model == "grok-4.7":
+        traits.update(thinking=True, effort=["low", "medium", "high", "xhigh"], context_window=500000)
+    elif model in MODEL_PRESETS["mimo"]["models"]:
+        traits.update(thinking=True, max_output_tokens=131072)
+    return traits
 
 
-def apply_model_traits(raw: dict[str, Any]) -> None:
-    traits = preset_model_traits(str(raw.get("model") or ""))
-    if not traits:
-        return
-    raw["thinking_mode"] = traits["thinking_mode"]
-    if traits.get("thinking_required") and raw.get("reasoning_effort") not in traits["effort"]:
-        raw["reasoning_effort"] = "low"
+def with_preset_traits(row: dict[str, Any]) -> dict[str, Any]:
+    """Fill omissions only. The account's explicit capability flags always win."""
+    merged = dict(row)
+    inferred = []
+    for key, value in preset_model_traits(row["id"]).items():
+        if key == "effort" and row.get("effort_supported") is False:
+            continue
+        if key in {"thinking_mode", "thinking_required", "effort"} and row.get("thinking") is False:
+            continue
+        if key == "thinking_mode" and row.get("thinking_required") is False and value == "required":
+            continue
+        if row.get(key) is None or (key == "effort" and not row.get(key)):
+            merged[key] = value
+            inferred.append(key)
+    if inferred:
+        merged["preset_fields"] = inferred
+    return merged
+
+
+def apply_model_traits(raw: dict[str, Any], selected: dict[str, Any] | None = None) -> None:
+    """Apply a chosen snapshot without enabling optional features or increasing a user's budget."""
+    model = str(raw.get("model") or "")
+    traits = selected if selected is not None else preset_model_traits(model)
+    if traits.get("context_window"):
+        raw["context_window"] = traits["context_window"]
+    if traits.get("thinking") is False or traits.get("thinking_required") is False:
+        raw["thinking_mode"] = traits.get("thinking_mode", "auto")
+    elif traits.get("thinking_mode"):
+        raw["thinking_mode"] = traits["thinking_mode"]
+    levels = traits.get("effort") or []
+    current = raw.get("reasoning_effort")
+    if traits.get("thinking_required") and levels and current not in levels:
+        raw["reasoning_effort"] = "low" if "low" in levels else levels[0]
+    elif traits.get("thinking") is False or traits.get("effort_supported") is False:
+        raw["reasoning_effort"] = None
+    elif levels and current not in [*levels, "disabled", "off", "none"]:
+        raw["reasoning_effort"] = traits.get("default_effort")
+    limit = traits.get("max_output_tokens")
+    if limit:
+        raw["max_output_tokens"] = min(int(raw.get("max_output_tokens", 32768)), limit, 524288)
+    if traits.get("vision") is False:
+        raw["vision_enabled"] = False
 
 
 def sync_builtin_profiles(data: dict[str, Any]) -> list[str]:
-    """Refresh shipped defaults on the model settings page, retaining keys and routing."""
+    """Seed absent cloud presets only for callers explicitly requesting initial defaults."""
     providers = data.setdefault("providers", {})
     changed = []
     for name, spec in MODEL_PRESETS.items():
-        if name in {"ollama", "lmstudio"}:
-            continue  # Installed local models are selected by their own server.
-        raw = providers.get(name)
-        if raw is None:
+        if name not in providers and spec["models"]:
             raw = {
                 "protocol": spec["protocol"], "base_url": spec["base_url"],
-                "model": (spec.get("models") or [""])[0], "api_key_env": spec["api_key_env"],
+                "model": spec["models"][0], "api_key_env": spec["api_key_env"],
                 "structured_output_mode": "prompt" if name == "deepseek" else "auto",
             }
+            apply_model_traits(raw)
             providers[name] = raw
-            apply_model_traits(raw)
             changed.append(name)
-        elif isinstance(raw, dict):
-            # Custom gateways and explicitly selected future model IDs remain intact.
-            if str(raw.get("base_url", "")).rstrip("/") != spec["base_url"].rstrip("/"):
-                continue
-            before = dict(raw)
-            if raw.get("model") in _OLD_DEFAULTS.get(name, set()):
-                raw["model"] = spec["models"][0]
-            apply_model_traits(raw)
-            if raw != before:
-                changed.append(name)
     return changed
 
 
@@ -191,10 +233,13 @@ class ProviderRouter:
 
     def _profile_for_task(self, task: str) -> str:
         routing = self.registry.config.routing
-        configured = getattr(routing, task, "")
+        configured = getattr(routing, "planner" if task in {"field_selection", "constraints"} else task, "")
         if task == "reflector" and not configured:
             configured = routing.query_repair
         return configured or routing.default
+
+    def primary_provider(self, task: str) -> HttpModelProvider | None:
+        return self.registry.providers.get(self._profile_for_task(task))
 
     async def generate(self, task: str, *, system: str, prompt: str, schema: dict[str, Any] | None = None) -> ModelResult:
         primary = self._profile_for_task(task)
@@ -208,17 +253,19 @@ class ProviderRouter:
         routing = self.registry.config.routing
         if routing.allow_cross_provider_fallback:
             candidates.extend(name for name in routing.fallbacks if name != primary)
-        last_error: Exception | None = None
+        last_error: ProviderError | None = None
         for index, name in enumerate(candidates):
             provider = self.registry.get(name)
             try:
-                result = await provider.generate(system=system, prompt=prompt, schema=schema)
+                # The column selector owns a shared budget for JSON, column and page errors.
+                options = {"structured_retries": 0} if task == "field_selection" else {}
+                result = await provider.generate(system=system, prompt=prompt, schema=schema, **options)
                 self.events.append(
                     RouteEvent(
                         task=task,
                         provider=name,
                         model=result.model,
-                        reason="configured task route" if index == 0 else f"fallback after: {last_error}",
+                        reason=f"fallback after: {last_error.code}" if last_error else "configured task route",
                         fallback=index > 0,
                         input_tokens=result.input_tokens,
                         output_tokens=result.output_tokens,

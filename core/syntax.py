@@ -20,6 +20,7 @@ OPERATORS = [
 QUERY_FIELDS: list[dict[str, str]] = [
     {"field": "app", "example": 'app="ThinkPHP"', "meaning": "FOFA 规则库应用名，见 https://fofa.info/library"},
     {"field": "fid", "example": 'fid="sSXXGNUO2FefBTcCLIT/2Q=="', "meaning": "FOFA 聚合站点指纹 ID"},
+    {"field": "fidv2", "example": 'fidv2="QXx8rHvqZFmHECo2SbhPFQGpx35t9tmi"', "meaning": "FOFA 聚合站点指纹 ID（v2）"},
     {"field": "product", "example": 'product="NGINX"', "meaning": "FOFA 标记的产品名"},
     {
         "field": "product.version",

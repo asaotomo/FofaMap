@@ -31,3 +31,14 @@ def database_url() -> str:
 def output_root() -> Path:
     path = Path(settings.system.output_dir).expanduser()
     return path.resolve() if path.is_absolute() else workspace_root() / path
+
+
+def export_filename(name: str) -> str:
+    """Validate a single file name, independent of the caller's platform."""
+    if (
+        name.strip() in {"", ".", ".."}
+        or len(name.encode()) > 255
+        or any(c in "/\\:" or ord(c) < 32 or ord(c) == 127 for c in name)
+    ):
+        raise ValueError("filename must be a plain file name")
+    return name

@@ -16,7 +16,7 @@ from pydantic import BaseModel, Field
 class FofaConfig(BaseModel):
     base_url: str = "https://fofa.info"
     email: str = ""
-    api_key: str = ""
+    api_key: str = Field(default="", exclude=True, repr=False)
     fallback_api_keys: list[str] = Field(default_factory=list, exclude=True, repr=False)
 
 
@@ -61,6 +61,7 @@ class ProviderProfile(BaseModel):
     search_enabled: bool = False
     reasoning_effort: str | None = None
     vision_enabled: bool = False
+    context_window: int | None = Field(default=None, ge=1)
     max_output_tokens: int = Field(default=32768, ge=1, le=524288)
     timeout: float = Field(default=120.0, gt=0)
     api_key: str = Field(default="", exclude=True, repr=False)
@@ -81,8 +82,8 @@ class LegacyUserInfo(BaseModel):
     """Read-only compatibility view for v2 code; secrets are never persisted."""
 
     email: str = ""
-    key: str = ""
-    deepseek_api_key: str = ""
+    key: str = Field(default="", exclude=True, repr=False)
+    deepseek_api_key: str = Field(default="", exclude=True, repr=False)
     base_url: str = "https://api.deepseek.com/v1"
     model: str = "deepseek-v4-flash"
     api_type: str = "deepseek"
@@ -128,6 +129,36 @@ def user_config_path(*, environ: dict[str, str] | None = None, home: Path | None
     return root / "fofamap" / "settings.yaml"
 
 
+def config_paths(
+    *,
+    environ: dict[str, str] | None = None,
+    cwd: Path | None = None,
+    home: Path | None = None,
+    platform: str | None = None,
+) -> tuple[Path, Path]:
+    """Return the read source and edit destination without migrating any data.
+
+    Only an existing legacy file outside the working tree is read-only. Its
+    destination is always the user directory, even in a new source checkout.
+    """
+    env = os.environ if environ is None else environ
+    if env.get("FOFAMAP_CONFIG"):
+        explicit = Path(env["FOFAMAP_CONFIG"]).expanduser()
+        return explicit, explicit
+    working_directory = Path.cwd() if cwd is None else cwd
+    project = working_directory / "config" / "settings.yaml"
+    if project.is_file():
+        return project, project
+    per_user = user_config_path(environ=env, home=home, platform=platform)
+    if per_user.is_file():
+        return per_user, per_user
+    legacy = Path(__file__).with_name("settings.yaml")
+    if legacy.is_file():
+        return legacy, per_user
+    target = project if project.with_name("settings.example.yaml").is_file() else per_user
+    return target, target
+
+
 def config_write_path(
     *,
     environ: dict[str, str] | None = None,
@@ -135,27 +166,12 @@ def config_write_path(
     home: Path | None = None,
     platform: str | None = None,
 ) -> Path:
-    """Choose the init destination: explicit path, source checkout, then user config."""
-    env = os.environ if environ is None else environ
-    if env.get("FOFAMAP_CONFIG"):
-        return Path(env["FOFAMAP_CONFIG"]).expanduser()
-    working_directory = Path.cwd() if cwd is None else cwd
-    if (working_directory / "config" / "settings.example.yaml").is_file():
-        return working_directory / "config" / "settings.yaml"
-    return user_config_path(environ=env, home=home, platform=platform)
+    """Choose the settings destination, respecting existing configuration."""
+    return config_paths(environ=environ, cwd=cwd, home=home, platform=platform)[1]
 
 
 def _default_read_path(env: dict[str, str]) -> Path:
-    if env.get("FOFAMAP_CONFIG"):
-        return Path(env["FOFAMAP_CONFIG"]).expanduser()
-    project_config = Path.cwd() / "config" / "settings.yaml"
-    if project_config.is_file():
-        return project_config
-    per_user = user_config_path(environ=env)
-    if per_user.is_file():
-        return per_user
-    # Read-only migration fallback for old source layouts.
-    return Path(__file__).with_name("settings.yaml")
+    return config_paths(environ=env)[0]
 
 
 def load_config(path: str | Path | None = None, environ: dict[str, str] | None = None) -> Config:
@@ -228,20 +244,30 @@ def load_config(path: str | Path | None = None, environ: dict[str, str] | None =
                 "fallbacks": [],
             }
     for provider_name, provider_data in (data.get("providers") or {}).items():
-        if (
-            isinstance(provider_data, dict)
-            and (provider_data.get("api_key") or provider_data.get("key"))
-            and not local_yaml_secrets_confirmed
-        ):
+        if not isinstance(provider_data, dict):
+            continue
+        key = provider_data.get("api_key") or provider_data.get("key")
+        if not key:
+            continue
+        provider_data["api_key"] = key
+        if not providers_json and not local_yaml_secrets_confirmed:
             warnings.warn(
                 f"提供商 {provider_name!r} 的模型 API 密钥写在配置文件中；请确保该文件私有且已被 Git 忽略。",
                 DeprecationWarning,
                 stacklevel=2,
             )
-            provider_data["api_key"] = provider_data.get("api_key") or provider_data.get("key")
     system_data = dict(data.get("system") or {})
     if env.get("FOFAMAP_LANGUAGE") in {"zh", "en"}:
         system_data["language"] = env["FOFAMAP_LANGUAGE"]
+    elif "language" not in system_data and not config_path.exists() and path is None:
+        # A quick launch must not create a language-only settings file. The
+        # onboarding wizard uses a missing config to identify a first run.
+        try:
+            preferred = (Path(__file__).resolve().parents[1] / ".fofamap-language").read_text(encoding="ascii").strip()
+            if preferred in {"zh", "en"}:
+                system_data["language"] = preferred
+        except (OSError, UnicodeError):
+            pass
     if "FOFAMAP_ALLOW_PRIVATE_NETWORK" in env:
         system_data["allow_private_network"] = env["FOFAMAP_ALLOW_PRIVATE_NETWORK"].lower() == "true"
     if "FOFAMAP_ARTIFACT_RETENTION_DAYS" in env:

@@ -14,6 +14,10 @@ def code_files(root: Path) -> list[Path]:
     files = [root / name for name in ("fofamap.py", "mcp_server.py")]
     for folder in ("config", "core", "providers", "service", "utils"):
         files.extend(path for path in (root / folder).rglob("*.py") if "__pycache__" not in path.parts)
+    # The HTML renderer inlines these files at runtime, independently of its Python source.
+    assets = root / "core" / "assets"
+    for pattern in ("report_*.js", "report_*.css"):
+        files.extend(path for path in assets.glob(pattern) if not path.is_symlink() and path.is_file())
     if any(not path.is_file() for path in files) or not (root / "core/version.py").is_file():
         raise ValueError(f"Not a complete FofaMap source/install directory: {root}")
     return sorted(files)

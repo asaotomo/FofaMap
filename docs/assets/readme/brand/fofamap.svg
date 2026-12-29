@@ -1,0 +1,48 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1088" height="304" viewBox="0 0 1088 304" role="img" aria-labelledby="title">
+  <title id="title">FofaMap · CLI · MCP · Skill</title>
+  <defs>
+    <linearGradient id="bg">
+      <stop stop-color="#0c223b"/>
+      <stop offset="1" stop-color="#103749"/>
+    </linearGradient>
+    <pattern id="points" width="23" height="23" patternUnits="userSpaceOnUse">
+      <circle cx="2" cy="2" r="1.6" fill="#89d5d4" opacity=".2"/>
+    </pattern>
+    <g id="domain" fill="#103749" stroke="#8de5da" stroke-width="2.4">
+      <circle r="21"/>
+      <ellipse rx="9" ry="21"/>
+      <path d="M-21 0h42"/>
+    </g>
+    <g id="node" fill="#103749" stroke="#b3d9e2" stroke-width="2.5">
+      <rect x="-10" y="-9" width="20" height="18" rx="4"/>
+      <path d="M-5 0h10"/>
+    </g>
+  </defs>
+  <rect width="1088" height="304" rx="24" fill="url(#bg)"/>
+  <rect x="500" width="586" height="302" rx="26" fill="url(#points)"/>
+  <g font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Arial, sans-serif">
+    <text x="60" y="169" font-size="108" font-weight="750" letter-spacing="-3" fill="#f4fafc">Fofa<tspan fill="#85e5da">Map</tspan></text>
+    <text x="67" y="232" font-size="25" font-weight="500" letter-spacing="4" fill="#c0d7e6">CLI<tspan fill="#85e5da">  /  </tspan>MCP<tspan fill="#85e5da">  /  </tspan>SKILL</text>
+  </g>
+  <g transform="translate(796 152)" fill="none">
+    <path stroke="#78ccc8" stroke-width="3" d="M-122-62 122 62M-122 62 122-62"/>
+    <path stroke="#96c2cd" stroke-width="2.5" d="M-216-20 -122-62 -182-114M-122 62 -216 32M-122 62 -184 112M-122 62 -45 112M122-62 174-114M122-62 216-24M122-62 45-112M122 62 216 26M122 62 184 112"/>
+    <use href="#node" x="-216" y="-20"/>
+    <use href="#node" x="-182" y="-114"/>
+    <use href="#node" x="-216" y="32"/>
+    <use href="#node" x="-184" y="112"/>
+    <use href="#node" x="-45" y="112"/>
+    <use href="#node" x="174" y="-114"/>
+    <use href="#node" x="216" y="-24"/>
+    <use href="#node" x="45" y="-112"/>
+    <use href="#node" x="216" y="26"/>
+    <use href="#node" x="184" y="112"/>
+    <use href="#domain" x="-122" y="-62"/>
+    <use href="#domain" x="-122" y="62"/>
+    <use href="#domain" x="122" y="-62"/>
+    <use href="#domain" x="122" y="62"/>
+    <circle r="56" stroke="#67dcd0" stroke-width="16" opacity=".14"/>
+    <circle r="50" stroke="#8de5da" stroke-width="3" fill="#0c293d"/>
+    <path d="M-24 22h48M-15 22v-42l30-6v48M-5-11H5M-5-1H5M-5 9H5" stroke="#eefaff" stroke-width="4.5" stroke-linecap="round" stroke-linejoin="round"/>
+  </g>
+</svg>

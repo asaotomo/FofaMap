@@ -73,12 +73,24 @@ HOSTS: tuple[HostSupport, ...] = (
     HostSupport("codex", "OpenAI Codex", "native", "native", aliases=("openai-codex",)),
     HostSupport("claude", "Claude Code", "native", "native", aliases=("claude-code",)),
     HostSupport("opencode", "OpenCode", "native", "native", aliases=("open-code",)),
+    HostSupport("zcode", "ZCode", "native", "native", aliases=("z-code",)),
+    HostSupport("workbuddy", "WorkBuddy Code", "native", "native", aliases=("codebuddy", "work-buddy")),
+    HostSupport(
+        "pi", "Pi", "extension-required", "native",
+        "Pi 没有内置 MCP 客户端；已安装原生 Skill，并导出 stdio 配置供自行选择的 MCP 桥接扩展导入。可直接使用 CLI。",
+        ("pi-agent",),
+    ),
+    HostSupport(
+        "generic", "Generic stdio client", "manual-import", "portable",
+        "导出通用 stdio JSON 和便携 Skill；请按目标宿主文档导入，不代表已连接或支持原生 Skill。",
+        ("stdio",),
+    ),
     HostSupport(
         "deepseek-harness",
         "DeepSeek Harness",
-        "tools-only",
+        "tools-resources",
         "native",
-        "DeepSeek Harness 的 MCP 桥接只暴露 Tools，不会消费 MCP Resources 和 Prompts。",
+        "DeepSeek Harness 0.4 的 MCP 桥接支持 Tools 和 Resources；不支持 MCP Prompt 模板。",
         ("deepseek", "dsh"),
     ),
     HostSupport(
@@ -114,9 +126,26 @@ _END = "# <<< fofamap managed integration <<<"
 _MARKER = ".fofamap-managed.json"
 
 
-def supported_hosts() -> list[dict[str, Any]]:
-    """Return stable, machine-readable host capability metadata."""
-    return [asdict(host) for host in HOSTS]
+_HOST_NOTES_EN = {
+    "pi": "Pi has no built-in MCP client. The native Skill is installed and a stdio configuration is exported for an MCP bridge extension of your choice. CLI workflows work directly.",
+    "generic": "Exported portable Skill and stdio JSON. Import them following your host's documentation; this does not establish a connection or guarantee native Skill support.",
+    "deepseek-harness": "DeepSeek Harness 0.4 supports MCP tools and resources. MCP prompt templates are unsupported.",
+    "lmstudio": (
+        "LM Studio supports MCP natively. It lacks an official agent Skill loader. "
+        "The compatibility folder lets community loaders access the Skill."
+    ),
+    "openclaw": "OpenClaw loads the bundled Codex manifest, MCP service and Skill natively.",
+    "grok": "Grok Build loads the Claude-compatible MCP plugin bundle and the native Grok Skill.",
+}
+
+
+def _host_notes(host: HostSupport, display_language: str | None) -> str:
+    return _HOST_NOTES_EN.get(host.id, host.notes) if display_language == "en" else host.notes
+
+
+def supported_hosts(*, display_language: str | None = None) -> list[dict[str, Any]]:
+    """Keep the original metadata for machine clients. Only the human CLI requests translated notes."""
+    return [{**asdict(host), "notes": _host_notes(host, display_language)} for host in HOSTS]
 
 
 def normalize_host(value: str) -> HostSupport:
@@ -190,12 +219,63 @@ def _write_json(path: Path, data: dict[str, Any], *, dry_run: bool, changes: lis
     _write_text(path, json.dumps(data, ensure_ascii=False, indent=2) + "\n", dry_run=dry_run, changes=changes)
 
 
+def _jsonc_text(content: str) -> str:
+    """Remove JSONC comments and trailing commas without changing string data."""
+    out = list(content)
+    i, quoted = 0, False
+    while i < len(content):
+        char = content[i]
+        if quoted:
+            if char == "\\":
+                i += 2
+                continue
+            if char == '"':
+                quoted = False
+        elif char == '"':
+            quoted = True
+        elif content[i:i + 2] == "//":
+            end = content.find("\n", i)
+            end = len(content) if end < 0 else end
+            out[i:end] = " " * (end - i)
+            i = end
+            continue
+        elif content[i:i + 2] == "/*":
+            end = content.find("*/", i + 2)
+            if end < 0:
+                raise ValueError("Unterminated JSONC block comment")
+            end += 2
+            out[i:end] = ["\n" if c == "\n" else " " for c in content[i:end]]
+            i = end
+            continue
+        i += 1
+    stripped = "".join(out)
+    quoted, i = False, 0
+    while i < len(stripped):
+        char = stripped[i]
+        if quoted:
+            if char == "\\":
+                i += 2
+                continue
+            if char == '"':
+                quoted = False
+        elif char == '"':
+            quoted = True
+        elif char == ",":
+            j = i + 1
+            while j < len(stripped) and stripped[j].isspace():
+                j += 1
+            if j < len(stripped) and stripped[j] in "}]":
+                out[i] = " "
+        i += 1
+    return "".join(out)
+
+
 def _read_json(path: Path) -> dict[str, Any]:
     if not path.exists():
         return {}
     try:
-        value = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as exc:
+        value = json.loads(_jsonc_text(path.read_text(encoding="utf-8")))
+    except (OSError, ValueError) as exc:
         raise IntegrationError(f"无法安全解析 JSON 配置 {path}：{exc}") from exc
     if not isinstance(value, dict):
         raise IntegrationError(f"配置根节点必须是 JSON 对象：{path}")
@@ -253,6 +333,34 @@ def _json_config(
         changes.append(f"absent {path}:{'.'.join(keys)}")
         return
     _write_json(path, data, dry_run=dry_run, changes=changes)
+
+
+def _opencode_json_config(path: Path, stdio: dict[str, Any], *, uninstall: bool, dry_run: bool, changes: list[str]) -> None:
+    """Upgrade only FofaMap's former v1 entry; preserve every other service."""
+    data = _read_json(path)
+    mcp = data.get("mcp", {})
+    if not isinstance(mcp, dict):
+        raise IntegrationError("OpenCode mcp must be an object; configuration was not overwritten")
+    legacy = mcp.get("fofamap", {})
+    servers = mcp.get("servers", {})
+    if not isinstance(legacy, dict) or not isinstance(servers, dict):
+        raise IntegrationError("OpenCode server configuration must be an object; configuration was not overwritten")
+    prior = servers.get("fofamap", {})
+    if not isinstance(prior, dict):
+        raise IntegrationError("OpenCode FofaMap configuration must be an object; configuration was not overwritten")
+    changed = _remove_nested(data, ("mcp", "fofamap"))
+    if uninstall:
+        changed = _remove_nested(data, ("mcp", "servers", "fofamap")) or changed
+    else:
+        entry = {**legacy, **prior, "type": "local", "command": [stdio["command"], *stdio["args"]],
+                 "cwd": prior.get("cwd") or legacy.get("cwd") or stdio["cwd"], "disabled": False}
+        entry.pop("enabled", None)
+        _set_nested(data, ("mcp", "servers", "fofamap"), entry)
+        changed = True
+    if changed:
+        _write_json(path, data, dry_run=dry_run, changes=changes)
+    else:
+        changes.append(f"absent {path}:mcp.servers.fofamap")
 
 
 def _replace_managed_block(content: str, block: str | None) -> str:
@@ -432,8 +540,41 @@ def _install_openclaw_plugin(
     return True
 
 
+def _existing_path(candidates: tuple[Path, ...]) -> Path:
+    return next((path for path in candidates if path.exists()), candidates[0])
+
+
+def _opencode_config(scope: str, root: Path, home: Path) -> Path:
+    base = root if scope == "project" else home / ".config/opencode"
+    candidates = (base / "opencode.jsonc", base / "opencode.json")
+    if scope == "project":
+        candidates = (base / ".opencode/opencode.jsonc", base / ".opencode/opencode.json", *candidates)
+    return next((path for path in candidates if path.exists()), base / "opencode.json")
+
+
+def _dsh_home(home: Path) -> Path:
+    override = os.environ.get("DSH_HOME", "")
+    if not override.strip():
+        return home / ".dsh"
+    if override == "~":
+        return home
+    if override.startswith(("~/", "~\\")):
+        return (home / override[2:]).resolve()
+    return Path(override).resolve()
+
+
+def _dsh_project_root(root: Path) -> Path:
+    return next((parent for parent in (root, *root.parents) if (parent / ".git").exists()), root)
+
+
 def _paths(host: str, scope: str, root: Path, home: Path) -> tuple[Path | None, Path | None]:
     project = scope == "project"
+    if host == "deepseek-harness":
+        if project:
+            base = _dsh_project_root(root) / ".dsh"
+            return base / "fofamap.cordis.yml", base / "skills/fofamap"
+        base = _dsh_home(home)
+        return base / "cordis.patch.yml", base / "skills/fofamap"
     mapping: dict[str, tuple[Path | None, Path | None]] = {
         "cursor": (
             root / ".cursor" / "mcp.json" if project else home / ".cursor" / "mcp.json",
@@ -448,12 +589,25 @@ def _paths(host: str, scope: str, root: Path, home: Path) -> tuple[Path | None, 
             root / ".claude" / "skills" / "fofamap" if project else home / ".claude" / "skills" / "fofamap",
         ),
         "opencode": (
-            root / "opencode.json" if project else home / ".config" / "opencode" / "opencode.json",
+            _opencode_config(scope, root, home),
             root / ".opencode" / "skills" / "fofamap" if project else home / ".config" / "opencode" / "skills" / "fofamap",
         ),
-        "deepseek-harness": (
-            root / ".dsh" / "fofamap.cordis.yml" if project else home / ".dsh" / "cordis.patch.yml",
-            root / ".dsh" / "skills" / "fofamap" if project else home / ".dsh" / "skills" / "fofamap",
+        "zcode": (
+            root / ".zcode/config.json" if project else home / ".zcode/cli/config.json",
+            root / ".zcode/skills/fofamap" if project else home / ".zcode/skills/fofamap",
+        ),
+        "workbuddy": (
+            _existing_path((root / ".mcp.json", root / "mcp.json")) if project
+            else _existing_path((home / ".codebuddy/.mcp.json", home / ".codebuddy/mcp.json", home / ".codebuddy.json")),
+            root / ".codebuddy/skills/fofamap" if project else home / ".codebuddy/skills/fofamap",
+        ),
+        "pi": (
+            root / ".pi/fofamap-mcp.json" if project else home / ".pi/agent/fofamap-mcp.json",
+            root / ".pi/skills/fofamap" if project else home / ".pi/agent/skills/fofamap",
+        ),
+        "generic": (
+            root / ".fofamap/integrations/mcp.json" if project else home / ".config/fofamap/integrations/mcp.json",
+            root / ".fofamap/integrations/skills/fofamap" if project else home / ".config/fofamap/integrations/skills/fofamap",
         ),
         "lmstudio": (home / ".lmstudio" / "mcp.json", home / ".lmstudio" / "skills" / "fofamap"),
         "openclaw": (
@@ -499,6 +653,10 @@ def integration_status(target: str, *, scope: str = "user", root: Path | None = 
         managed = json.loads(marker.read_text(encoding="utf-8"))
         owned = managed.get("managed_by") == "fofamap"
         installed_version = managed.get("version")
+        if marker_root != destination and (destination / _MARKER).is_file():
+            nested = json.loads((destination / _MARKER).read_text(encoding="utf-8"))
+            owned = owned and nested.get("managed_by") == "fofamap" and nested.get("kind") == "skill"
+            installed_version = nested.get("version")
     except (OSError, ValueError, AttributeError):
         owned = False
     missing = sorted(expected.keys() - actual.keys())
@@ -520,6 +678,7 @@ def integrate_host(
     uninstall: bool = False,
     dry_run: bool = False,
     force: bool = False,
+    display_language: str | None = None,
 ) -> IntegrationResult:
     """Install or remove one host integration without copying credentials."""
     host = normalize_host(target)
@@ -529,13 +688,20 @@ def integrate_host(
     home = (home or Path.home()).expanduser().resolve()
     action = "uninstall" if uninstall else "install"
     result = IntegrationResult(host.id, scope, action, dry_run, host.mcp, host.skills)
+    english = display_language == "en"
     if host.notes:
-        result.notes.append(host.notes)
+        result.notes.append(_host_notes(host, display_language))
     config_path, skill_path = _paths(host.id, scope, root, home)
     stdio = resolve_mcp_stdio(server_command) if not uninstall else {"command": "", "args": [], "cwd": str(root)}
     if not uninstall:
         stdio["cwd"] = str(root)
-        result.notes.append("MCP 启动配置已固定为当前 Python 与服务入口的绝对路径，不依赖 GUI 应用的 PATH。")
+        if display_language and server_command is not None:
+            result.notes.append("MCP will use the custom launch command." if english else "MCP 将使用自定义启动命令。")
+        else:
+            result.notes.append(
+                "MCP uses absolute paths to Python and the server entry point, independent of the desktop app's PATH."
+                if english else "MCP 启动配置已固定为当前 Python 与服务入口的绝对路径，不依赖 GUI 应用的 PATH。"
+            )
 
     if host.id in {"openclaw", "grok"}:
         assert config_path is not None
@@ -559,32 +725,32 @@ def integrate_host(
                 dry_run=dry_run,
                 changes=result.changes,
             )
+        if display_language and uninstall:
+            return result
         if host.id == "openclaw":
-            result.notes.append("安装完成后请重启 OpenClaw，或刷新其插件列表。")
+            result.notes.append("Restart OpenClaw or refresh its plugin list after installation."
+                                if english else "安装完成后请重启 OpenClaw，或刷新其插件列表。")
         else:
-            result.notes.append("Grok Build 会自动发现已安装的 Claude 兼容插件包。")
+            result.notes.append("Grok Build automatically discovers installed Claude-compatible plugins."
+                                if english else "Grok Build 会自动发现已安装的 Claude 兼容插件包。")
         return result
 
     assert config_path is not None and skill_path is not None
     _preflight_managed(skill_path, kind="skill", force=force, uninstall=uninstall)
-    if host.id in {"cursor", "claude", "lmstudio"}:
+    if host.id in {"cursor", "claude", "lmstudio", "workbuddy", "pi", "generic"}:
         _json_config(
             config_path,
             ("mcpServers", "fofamap"),
-            stdio,
+            {**stdio, **({"type": "stdio"} if host.id == "workbuddy" else {})},
             uninstall=uninstall,
             dry_run=dry_run,
             changes=result.changes,
         )
     elif host.id == "opencode":
-        _json_config(
-            config_path,
-            ("mcp", "fofamap"),
-            {"type": "local", "command": [stdio["command"], *stdio["args"]], "enabled": True},
-            uninstall=uninstall,
-            dry_run=dry_run,
-            changes=result.changes,
-        )
+        _opencode_json_config(config_path, stdio, uninstall=uninstall, dry_run=dry_run, changes=result.changes)
+    elif host.id == "zcode":
+        _json_config(config_path, ("mcp", "servers", "fofamap"), {**stdio, "enabled": True},
+                     uninstall=uninstall, dry_run=dry_run, changes=result.changes)
     elif host.id == "codex":
         prior = {}
         if config_path.exists() and not uninstall:
@@ -602,6 +768,32 @@ def integrate_host(
         prior = {}
         if config_path.exists():
             old = config_path.read_text(encoding="utf-8")
+            if not uninstall:
+                try:
+                    # BaseLoader treats Cordis !!js values as inert text. Never
+                    # execute expressions or rewrite unrelated patch entries.
+                    loader = yaml.BaseLoader(_replace_managed_block(old, None))
+                    try:
+                        existing = loader.get_single_data()
+                    finally:
+                        loader.dispose()
+                except yaml.YAMLError as exc:
+                    raise IntegrationError("Existing DSH patch has invalid YAML; configuration was not overwritten") from exc
+                if existing is not None and not isinstance(existing, list):
+                    raise IntegrationError("Existing DSH patch must be an array; configuration was not overwritten")
+                for patch in existing or []:
+                    if not isinstance(patch, dict):
+                        raise IntegrationError("Existing DSH patch entries must be objects; configuration was not overwritten")
+                    rows = patch.get("insert", [patch])
+                    if not isinstance(rows, list) or any(not isinstance(row, dict) for row in rows):
+                        raise IntegrationError("Existing DSH insert must be an array of objects; configuration was not overwritten")
+                    for row in rows:
+                        value = row.get("config", {})
+                        if row.get("id") == "mcp-fofamap" or (
+                            row.get("name") in {"@deepseek-ai/dsh-mcp-client", "@deepseek-ai/dsh-mcp-manager/server"}
+                            and isinstance(value, dict) and value.get("serverName") == "fofamap"
+                        ):
+                            raise IntegrationError("An unmanaged DSH FofaMap server already exists; configuration was not overwritten")
             if _BEGIN in old and _END in old:
                 old = old.split(_BEGIN, 1)[1].split(_END, 1)[0]
                 try:
@@ -610,7 +802,9 @@ def integrate_host(
                         (item["config"] for patch in parsed or [] for item in patch.get("insert", []) if item.get("id") == "mcp-fofamap"),
                         {},
                     )
-                except (ValueError, TypeError, KeyError, yaml.YAMLError):
+                    if not isinstance(prior, dict):
+                        raise ValueError("DSH managed config must be an object")
+                except (ValueError, TypeError, KeyError, AttributeError, yaml.YAMLError):
                     raise IntegrationError(
                         "Existing DSH managed block cannot be safely parsed; configuration was not overwritten"
                     ) from None
@@ -621,7 +815,8 @@ def integrate_host(
             "command": stdio["command"],
             "args": stdio["args"],
             "cwd": prior.get("cwd") or stdio["cwd"],
-            "failOnStartupError": True,
+            "startupTimeoutMs": prior.get("startupTimeoutMs", 30_000),
+            "failOnStartupError": prior.get("failOnStartupError", False),
         }
         block = yaml.safe_dump(
             [{"insert": [{"id": "mcp-fofamap", "name": "@deepseek-ai/dsh-mcp-client", "config": config}]}],
@@ -629,8 +824,9 @@ def integrate_host(
             sort_keys=False,
         )
         _managed_config(config_path, block, uninstall=uninstall, dry_run=dry_run, changes=result.changes, remove_empty=scope == "project")
-        if scope == "project":
-            result.notes.append(f"启动 DeepSeek Harness 时请加上 --patch {config_path}，以启用此项目级 MCP 桥接。")
+        if scope == "project" and not (display_language and uninstall):
+            result.notes.append(f"Start DeepSeek Harness with --patch {config_path} to enable this project's MCP bridge."
+                                if english else f"启动 DeepSeek Harness 时请加上 --patch {config_path}，以启用此项目级 MCP 桥接。")
     elif host.id == "hermes":
         try:
             data = yaml.safe_load(config_path.read_text(encoding="utf-8")) if config_path.exists() else {}
@@ -730,6 +926,9 @@ def import_skill(
                     path.parent.mkdir(parents=True, exist_ok=True)
                     path.write_bytes(archive.read(item))
             _copy_managed(Path(temporary) / "fofamap", destination, kind="skill", force=force, dry_run=dry_run, changes=changes)
+            if not dry_run and _skill_hashes(destination) != _skill_hashes(_asset_root() / "skills/fofamap"):
+                marker = destination / _MARKER
+                marker.write_text(json.dumps({**_read_json(marker), "origin": "import"}, indent=2) + "\n", encoding="utf-8")
     except (zipfile.BadZipFile, OSError) as exc:
         raise IntegrationError(f"Could not import skill archive: {exc}") from exc
     return changes

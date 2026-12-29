@@ -7,8 +7,10 @@ import codecs
 import contextvars
 import ipaddress
 import os
+import re
 import socket
 import ssl
+import stat
 import time
 from dataclasses import dataclass
 from html.parser import HTMLParser
@@ -119,7 +121,21 @@ class _PageIcons(HTMLParser):
                 self.icons.append(href)
 
 
+def _icon_failure_reason(exc: Exception) -> str:
+    if isinstance(exc, ssl.SSLCertVerificationError) or isinstance(exc.__cause__, ssl.SSLCertVerificationError):
+        return "TLS certificate verification failed"
+    if isinstance(exc, httpx.TimeoutException):
+        return "Request timed out"
+    if isinstance(exc, httpx.HTTPStatusError):
+        return f"HTTP status {exc.response.status_code}"
+    if isinstance(exc, httpx.HTTPError):
+        return "Network or protocol failure"
+    return "Invalid or unavailable icon"
+
+
 class IconHashCalculator:
+    # Task-local diagnostic only. Never store URLs or raw upstream messages.
+    failure_reason = contextvars.ContextVar("icon_failure", default="")
     MAX_ICON_BYTES = 4 * 1024 * 1024
 
     @staticmethod
@@ -132,16 +148,74 @@ class IconHashCalculator:
         return f'icon_hash="{icon_hash}"'
 
     @staticmethod
+    def from_hash(value: int | str) -> str:
+        """Normalize a user-supplied FOFA favicon hash without fetching anything.
+
+        Accept a signed 32-bit integer as text, optionally wrapped as a FOFA
+        expression (``icon_hash="123"``). Hash equality is only a candidate pivot.
+        """
+        if isinstance(value, bool):
+            raise ValueError("icon_hash 必须是 32 位有符号整数")
+        text = str(value).strip()
+        match = re.fullmatch(r"""(?:icon_hash\s*=\s*)?(["']?)(-?[0-9]+|0x[0-9a-f]{1,8})\1""", text, re.I)
+        if not match:
+            raise ValueError("icon_hash 必须是 32 位有符号整数或最多 8 位十六进制数")
+        literal = match.group(2)
+        if literal.lower().startswith("0x"):
+            unsigned = int(literal, 16)
+            icon_hash = unsigned - 2**32 if unsigned >= 2**31 else unsigned
+        else:
+            icon_hash = int(literal)
+        if not -(2**31) <= icon_hash < 2**31:
+            raise ValueError("icon_hash 超出 32 位有符号整数范围")
+        return f'icon_hash="{icon_hash}"'
+
+    @staticmethod
     def from_file(path_value: str) -> str:
-        path = Path(path_value).expanduser()
-        if not path.is_file():
-            raise ValueError(f"图标文件不存在：{path}")
-        if path.stat().st_size > IconHashCalculator.MAX_ICON_BYTES:
+        return IconHashCalculator.from_bytes(IconHashCalculator.read_file(path_value))
+
+    @staticmethod
+    def read_file(path_value: str) -> bytes:
+        if not str(path_value or "").strip():
+            raise ValueError("图标文件路径不能为空")
+        try:
+            path = Path(path_value).expanduser().resolve(strict=True)
+            config = os.getenv("FOFAMAP_ICON_ROOTS")
+            if config is not None:
+                roots = [Path(item.strip()).expanduser().resolve(strict=True)
+                         for item in config.split(os.pathsep) if item.strip()]
+                if not any(root.is_dir() and path.is_relative_to(root) for root in roots):
+                    raise PermissionError
+            if not path.is_file():
+                raise PermissionError
+            flags = os.O_RDONLY | getattr(os, "O_NONBLOCK", 0)
+            if os.open in os.supports_dir_fd and hasattr(os, "O_NOFOLLOW"):
+                # Walk canonical components without following links swapped in after validation.
+                flags |= os.O_NOFOLLOW
+                parent = os.open(path.anchor, flags | os.O_DIRECTORY)
+                try:
+                    for part in path.parts[1:-1]:
+                        child = os.open(part, flags | os.O_DIRECTORY, dir_fd=parent)
+                        os.close(parent)
+                        parent = child
+                    fd = os.open(path.name, flags, dir_fd=parent)
+                finally:
+                    os.close(parent)
+            else:
+                fd = os.open(path, flags | getattr(os, "O_BINARY", 0))
+            with os.fdopen(fd, "rb") as handle:
+                if not stat.S_ISREG(os.fstat(fd).st_mode):
+                    raise PermissionError
+                content = handle.read(IconHashCalculator.MAX_ICON_BYTES + 1)
+        except (OSError, RuntimeError, ValueError):
+            raise ValueError("图标文件不存在、不可读或超出允许目录") from None
+        if len(content) > IconHashCalculator.MAX_ICON_BYTES:
             raise ValueError("图标文件超过 4 MiB 安全上限")
-        return IconHashCalculator.from_bytes(path.read_bytes())
+        return content
 
     @staticmethod
     async def get_hash(url: str) -> str | None:
+        IconHashCalculator.failure_reason.set("")
         safe_url = assert_public_http_url(url)
         parsed = urlparse(safe_url)
         explicit_icon = Path(parsed.path).suffix.lower() in {".ico", ".png", ".jpg", ".jpeg", ".gif", ".svg", ".webp"}
@@ -174,11 +248,14 @@ class IconHashCalculator:
                         response = await _get_with_safe_redirects(client, target, max_bytes=IconHashCalculator.MAX_ICON_BYTES)
                         if not is_html(response):
                             return IconHashCalculator.from_bytes(response.content)
-                    except (httpx.HTTPError, ValueError):
+                    except (httpx.HTTPError, ValueError) as exc:
+                        IconHashCalculator.failure_reason.set(_icon_failure_reason(exc))
                         continue
                 return None
             except (httpx.HTTPError, ValueError) as exc:
-                logger.warning(f"图标计算失败: {exc}")
+                reason = _icon_failure_reason(exc)
+                IconHashCalculator.failure_reason.set(reason)
+                logger.warning(f"图标计算失败: {reason}")
                 return None
 
 
@@ -282,7 +359,12 @@ def asset_http_url(values: dict[str, object]) -> str | None:
 
 
 def asset_probe_target(values: dict[str, object]) -> str | None:
-    endpoint = describe_asset_endpoint(values)
+    if any(str(values.get(name, "")).strip().lower() == "udp" for name in ("base_protocol", "protocol")):
+        return None
+    try:
+        endpoint = describe_asset_endpoint(values)
+    except (ValueError, TypeError):
+        return None
     return None if endpoint is None else endpoint.url
 
 
@@ -402,37 +484,71 @@ def _parse_probe_target(target: str) -> AssetEndpoint | None:
 
 class FastChecker:
     @staticmethod
-    async def check_alive(targets: list[str], timeout: int = 5) -> dict[str, int | str]:
-        unique = list(dict.fromkeys(targets))
-        if not unique:
-            return {}
+    async def check_alive(targets: list[str], timeout: int = 5, *, paused_hosts: set[str] | None = None) -> dict[str, int | str]:
+        """Never overlap checks to the same hostname. Respect refusals for the rest of the run."""
+        paused = paused_hosts if paused_hosts is not None else set()
+        groups: dict[str, list[str]] = {}
+        results: dict[str, int | str] = {}
+        for target in dict.fromkeys(targets):
+            try:
+                endpoint = _parse_probe_target(target)
+            except (ValueError, TypeError):
+                endpoint = None
+            if not endpoint:
+                results[target] = "N/A"
+                continue
+            host = endpoint.hostname.rstrip(".").lower()
+            if host in paused:
+                results[target] = "Deferred"
+                continue
+            groups.setdefault(host, []).append(target)
+        if not groups:
+            return results
         concurrency = settings.fast_check.concurrency
         semaphore = asyncio.Semaphore(concurrency)
         limits = httpx.Limits(max_connections=concurrency, max_keepalive_connections=concurrency)
         timeouts = httpx.Timeout(timeout)
         headers = {"User-Agent": f"FofaMap/{VERSION}"}
-        if _uses_proxy():
-            client_manager = httpx.AsyncClient(
-                verify=True,
-                timeout=timeouts,
-                follow_redirects=False,
-                limits=limits,
-                headers=headers,
-            )
-        else:
-            transport = httpx.AsyncHTTPTransport(verify=True, retries=0, limits=limits)
+
+        def _client(*, verify: bool) -> httpx.AsyncClient:
+            if _uses_proxy():
+                return httpx.AsyncClient(
+                    verify=verify,
+                    timeout=timeouts,
+                    follow_redirects=False,
+                    limits=limits,
+                    headers=headers,
+                )
+            transport = httpx.AsyncHTTPTransport(verify=verify, retries=0, limits=limits)
             transport._pool._network_backend = _PinningBackend()  # type: ignore[attr-defined]
-            client_manager = httpx.AsyncClient(
+            return httpx.AsyncClient(
                 transport=transport,
                 timeout=timeouts,
                 follow_redirects=False,
                 headers=headers,
             )
-        async with client_manager as client:
-            responses = await asyncio.gather(
-                *(FastChecker._guarded(client, target, timeout, semaphore) for target in unique),
-            )
-        return dict(responses)
+
+        strict_manager = _client(verify=True)
+        # A certificate error does not mean the HTTP service is down. Retry only
+        # that failed TLS verification without certificate checks so liveness can
+        # report the real HTTP status; normal probes still verify certificates.
+        insecure_manager = _client(verify=False)
+
+        async def check_group(host: str, group: list[str]) -> None:
+            for target in group:
+                if host in paused:
+                    results[target] = "Deferred"
+                    continue
+                _, status = await FastChecker._guarded(
+                    client, target, timeout, semaphore, insecure_client=insecure_client,
+                )
+                results[target] = status
+                if str(status).rstrip("*") in {"403", "429", "503"}:
+                    paused.add(host)
+
+        async with strict_manager as client, insecure_manager as insecure_client:
+            await asyncio.gather(*(check_group(host, group) for host, group in groups.items()))
+        return results
 
     @staticmethod
     async def _guarded(
@@ -440,18 +556,23 @@ class FastChecker:
         target: str,
         timeout: float,
         semaphore: asyncio.Semaphore,
+        *,
+        insecure_client: httpx.AsyncClient | None = None,
     ) -> tuple[str, int | str]:
         async with semaphore:
             try:
-                return target, await FastChecker._probe(client, target, timeout)
+                return target, await FastChecker._probe(client, target, timeout, insecure_client=insecure_client)
             except (asyncio.CancelledError, KeyboardInterrupt):
                 raise
             except Exception as exc:
-                logger.debug(f"存活探测失败 {target}: {exc}")
+                logger.debug(f"存活检测失败 ({type(exc).__name__})")
                 return target, "Timeout" if isinstance(exc, _TIMEOUTS) else "Error"
 
     @staticmethod
-    async def _probe(client: httpx.AsyncClient, target: str, timeout: float) -> int | str:
+    async def _probe(
+        client: httpx.AsyncClient, target: str, timeout: float, *,
+        insecure_client: httpx.AsyncClient | None = None,
+    ) -> int | str:
         endpoint = _parse_probe_target(target)
         if endpoint is None:
             return "Error"
@@ -470,7 +591,9 @@ class FastChecker:
         if endpoint.kind == "tcp":
             return await FastChecker._probe_tcp(addresses[0], endpoint.port, remaining())
         pin = None if _uses_proxy() or any(_is_fake_ip(address) for address in addresses) else addresses[0]
-        return await FastChecker._probe_http(client, endpoint.url, endpoint.hostname, pin, remaining())
+        return await FastChecker._probe_http(
+            client, endpoint.url, endpoint.hostname, pin, remaining(), insecure_client=insecure_client,
+        )
 
     @staticmethod
     async def _probe_tcp(address: str, port: int, timeout: float) -> str:
@@ -494,21 +617,41 @@ class FastChecker:
         hostname: str,
         pin: str | None,
         timeout: float,
+        *,
+        insecure_client: httpx.AsyncClient | None = None,
     ) -> int | str:
         token = _alive_pin.set(pin)
-        try:
-            async with client.stream(
+
+        async def request(active_client: httpx.AsyncClient) -> int | str:
+            async with active_client.stream(
                 "GET",
                 url,
                 timeout=httpx.Timeout(timeout),
                 extensions={"sni_hostname": hostname},
             ) as response:
                 return response.status_code
-        except httpx.TimeoutException:
-            return "Timeout"
-        except httpx.ConnectError as exc:
-            return "TLS" if _is_tls_error(exc) else "ConnErr"
-        except (httpx.HTTPError, OSError):
-            return "Error"
+
+        try:
+            try:
+                return await request(client)
+            except httpx.TimeoutException:
+                return "Timeout"
+            except httpx.ConnectError as exc:
+                if not _is_tls_error(exc):
+                    return "ConnErr"
+                if insecure_client is None:
+                    return "TLS"
+                try:
+                    status = await request(insecure_client)
+                    # Keep the relaxed result distinguishable from a normal verified HTTP response.
+                    return f"{status}*" if isinstance(status, int) else status
+                except httpx.TimeoutException:
+                    return "Timeout"
+                except httpx.ConnectError as retry_exc:
+                    return "TLS" if _is_tls_error(retry_exc) else "ConnErr"
+                except (httpx.HTTPError, OSError):
+                    return "Error"
+            except (httpx.HTTPError, OSError):
+                return "Error"
         finally:
             _alive_pin.reset(token)

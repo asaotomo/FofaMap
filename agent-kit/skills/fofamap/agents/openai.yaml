@@ -1,7 +1,7 @@
 interface:
   display_name: "FofaMap"
-  short_description: "Search and analyze FOFA assets safely"
-  default_prompt: "Use $fofamap to validate and run a bounded FOFA asset search."
+  short_description: "Review inventory and map organizations in HTML reports"
+  default_prompt: "Use $fofamap to check my supplied inventory for duplicate IDs, missing evidence and conflicting owners."
 dependencies:
   tools:
     - type: "mcp"

@@ -49,15 +49,21 @@ const archive=document.querySelector('.archive');if(archive&&(text||state==='del
 q?.addEventListener('input',filter);s?.addEventListener('change',filter);})();
 """
 STATE = {
-    "active": "启用",
-    "paused": "暂停",
-    "stopped": "停止",
-    "deleted": "已删除",
-    "completed": "已完成",
-    "failed": "失败",
-    "running": "执行中",
-    "cancelled": "已取消",
+    "active": ("启用", "Active"),
+    "paused": ("暂停", "Paused"),
+    "stopped": ("停止", "Stopped"),
+    "deleted": ("已删除", "Deleted"),
+    "completed": ("已完成", "Completed"),
+    "failed": ("失败", "Failed"),
+    "running": ("执行中", "Running"),
+    "cancelled": ("已取消", "Cancelled"),
+    "pending": ("待执行", "Pending"),
 }
+
+
+def _t(zh: str, en: str) -> str:
+    """The background worker also renders indexes, without a CLI language context."""
+    return en if settings.system.language == "en" else zh
 
 
 def esc(value) -> str:
@@ -66,7 +72,7 @@ def esc(value) -> str:
 
 def badge(state: str) -> str:
     key = state if state in STATE else "unknown"
-    return f'<span class="badge {key}">{esc(STATE.get(state, state))}</span>'
+    return f'<span class="badge {key}">{esc(_t(*STATE[state]) if state in STATE else state)}</span>'
 
 
 def metric(label, value, note):
@@ -75,11 +81,14 @@ def metric(label, value, note):
 
 def document(title: str, body: str) -> str:
     return (
-        '<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'
+        f'<!doctype html><html lang="{_t("zh-CN", "en")}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'
         f"<title>{esc(title)}</title><style>{CSS}</style></head><body>"
         '<header class="top"><div class="top-inner"><a class="brand" href="https://hx0studio.com/">Fofa<span>Map</span>'
-        '</a><span class="top-note">ASSET OBSERVATORY &nbsp; / &nbsp; 计划任务报告</span></div></header>'
-        f'<main class="wrap">{body}<footer class="foot"><span>FOFA 索引变化不等于服务实时上下线。存活结果仅代表该轮探测。</span>'
+        f'</a><span class="top-note">{_t("资产盘点", "Asset inventory")} &nbsp; / &nbsp; {_t("计划任务报告", "Scheduled reports")}</span></div></header>'
+        f'<main class="wrap">{body}<footer class="foot"><span>'
+        + _t("FOFA 索引变化不等于服务实时上下线。存活结果仅代表该轮探测。",
+             "FOFA index changes alone cannot establish service availability. Response data applies only to the run shown.")
+        + '</span>'
         '<a href="https://hx0studio.com/">Hx0 Studio ↗</a></footer></main>'
         f"<script>{SCRIPT}</script></body></html>"
     )
@@ -96,9 +105,9 @@ def chart(runs: list[dict], zone: ZoneInfo, *, large: bool = False) -> str:
     records = [r for r in reversed(runs) if r["status"] == "completed" and r.get("result") and r["result"].get("count") is not None][-30:]
     if not records:
         return (
-            '<div class="empty"><strong>等待首份快照</strong>完成测绘后展示数量趋势</div>'
+            f'<div class="empty"><strong>{_t("等待首份快照", "Awaiting the first snapshot")}</strong>{_t("完成测绘后展示数量趋势", "The chart will appear after the first successful run.")}</div>'
             if large
-            else '<div class="chart-note">完成首轮后生成趋势</div>'
+            else f'<div class="chart-note">{_t("完成首轮后生成趋势", "Chart available after the first run")}</div>'
         )
     values = [int(r["result"]["count"]) for r in records]
     width, height, pad = (1040, 240, 38) if large else (320, 94, 12)
@@ -130,14 +139,20 @@ def chart(runs: list[dict], zone: ZoneInfo, *, large: bool = False) -> str:
         for i in sorted({0, len(values) // 2, len(values) - 1}):
             at = parse_iso_datetime(records[i]["finished_at"]).astimezone(zone).strftime("%m-%d %H:%M")
             labels += f'<text x="{x(i):.1f}" y="{height - 6}" text-anchor="middle">{esc(at)}</text>'
-        labels += f'<text x="{pad}" y="{chart_top + 9}">{max(values):,} 条</text>'
+        labels += f'<text x="{pad}" y="{chart_top + 9}">{max(values):,} {_t("条", "assets")}</text>'
     circles = "".join(
-        f'<circle cx="{a:.1f}" cy="{b:.1f}" r="{3 if large else 2.8}" fill="#1367e8"><title>{esc(parse_iso_datetime(records[i]["finished_at"]).astimezone(zone).strftime("%Y-%m-%d %H:%M:%S"))} · {values[i]:,} 条</title></circle>'
+        f'<circle cx="{a:.1f}" cy="{b:.1f}" r="{3 if large else 2.8}" fill="#1367e8"><title>{esc(parse_iso_datetime(records[i]["finished_at"]).astimezone(zone).strftime("%Y-%m-%d %H:%M:%S"))} · {_t(f"{values[i]:,} 条", f"Assets {values[i]:,}")}</title></circle>'
         for i, (a, b) in enumerate(coords)
     )
+    period = _t(f"最近 {len(values)} 期", "Latest run" if len(values) == 1 else f"Last {len(values)} runs")
+    note = (
+        _t("首期快照，等待后续对比", "First snapshot. Changes appear after the next run.")
+        if len(values) == 1
+        else _t(f"{min(values):,}–{max(values):,} 条，完整口径见每期报告", f"{min(values):,}–{max(values):,} assets. See each report for scope.")
+    )
     return (
-        f'<svg class="chart" viewBox="0 0 {width} {height}" role="img" aria-label="历史资产数量趋势">'
-        f"<title>最近 {len(values)} 期资产数量："
+        f'<svg class="chart" viewBox="0 0 {width} {height}" role="img" aria-label="{_t("历史资产数量趋势", "Asset count over time")}">'
+        f'<title>{period}{_t("资产数量：", " · Asset counts ")}'
         + ", ".join(map(str, values))
         + f"</title>{grid}{area}"
         + (
@@ -148,15 +163,13 @@ def chart(runs: list[dict], zone: ZoneInfo, *, large: bool = False) -> str:
         + circles
         + labels
         + "</svg>"
-        + f'<div class="chart-note">最近 {len(values)} 期 · '
-        + ("首期快照，等待后续对比" if len(values) == 1 else f"{min(values):,}–{max(values):,} 条；完整口径见每期报告")
-        + "</div>"
+        + f'<div class="chart-note">{period} · {note}</div>'
     )
 
 
 def links(result: dict, task_root: Path, *, prefix: str = "") -> str:
     buttons = []
-    for key, label in [("html", "HTML 报告"), ("markdown", "MD"), ("json", "JSON")]:
+    for key, label in [("html", _t("HTML 报告", "HTML report")), ("markdown", "MD"), ("json", "JSON")]:
         filename = result.get("reports", {}).get(key)
         if not filename:
             continue
@@ -166,13 +179,13 @@ def links(result: dict, task_root: Path, *, prefix: str = "") -> str:
             continue
         css = "btn primary" if key == "html" else "btn"
         buttons.append(f'<a class="{css}" href="{prefix}{quote(relative.as_posix())}">{label}</a>')
-    return '<div class="downloads">' + "".join(buttons) + "</div>" if buttons else '<span class="muted small">暂无报告</span>'
+    return '<div class="downloads">' + "".join(buttons) + "</div>" if buttons else f'<span class="muted small">{_t("暂无报告", "No report yet")}</span>'
 
 
 def delta(result: dict) -> str:
     changes = result.get("changes")
     if result.get("baseline"):
-        return '<span class="muted">首次基线</span>'
+        return f'<span class="muted">{_t("首次基线", "Baseline")}</span>'
     if not changes:
         return '<span class="muted">—</span>'
     content = (
@@ -180,15 +193,15 @@ def delta(result: dict) -> str:
         f'<span class="minus">−{int(changes.get("removed", 0)):,}</span><span class="changed">Δ{int(changes.get("changed", 0)):,}</span></span>'
     )
     if result.get("comparable") is not True:
-        content += '<div class="warning">查询范围或取回窗口不同，仅供参考</div>'
+        content += f'<div class="warning">{_t("查询范围或取回窗口不同，仅供参考", "Scope or retrieval window changed. Compare with caution.")}</div>'
     return content
 
 
 def liveness(result: dict) -> str:
     probe = result.get("liveness") or {}
     if not probe.get("enabled"):
-        return '<span class="muted">未检测</span>'
-    return f'<strong>{int(probe.get("responsive", 0)):,}</strong><span class="muted"> / {int(probe.get("checked", 0)):,} 有响应</span>'
+        return f'<span class="muted">{_t("未检测", "Not checked")}</span>'
+    return f'<strong>{int(probe.get("responsive", 0)):,}</strong><span class="muted"> / {int(probe.get("checked", 0)):,} {_t("有响应", "responded")}</span>'
 
 
 def write_index(store: ScheduleStore, root: Path) -> Path:
@@ -217,10 +230,13 @@ def write_index(store: ScheduleStore, root: Path) -> Path:
         count = result.get("count")
         count_label = f"{count:,}" if isinstance(count, int) else "—"
         enabled, reason = resolve_liveness(spec.task, spec.check_alive, settings.fast_check.check_alive)
-        alive_label = "存活检测：开启" if enabled else "存活检测：关闭"
+        alive_label = _t("存活检测：开启", "Liveness on") if enabled else _t("存活检测：关闭", "Liveness off")
         if reason == "global_default":
-            alive_label += "（默认）"
-        tags = f'<span class="tag">{esc(timing_label(spec.timing))}</span><span class="tag">{esc(spec.timing.timezone)}</span><span class="tag">{esc(alive_label)}</span>'
+            alive_label += _t("（默认）", " (default)")
+        frequency = timing_label(spec.timing, english=settings.system.language == "en")
+        if settings.system.language == "en":
+            frequency = "Every minute" if spec.timing.interval_minutes == 1 and spec.timing.recurrence == "interval" else frequency.capitalize()
+        tags = f'<span class="tag">{esc(frequency)}</span><span class="tag">{esc(spec.timing.timezone)}</span><span class="tag">{esc(alive_label)}</span>'
         next_at = at(item.get("next_run")) if item["enabled"] else "—"
         all_rows = []
         for row in runs:
@@ -230,12 +246,14 @@ def write_index(store: ScheduleStore, root: Path) -> Path:
             duration = "—"
             if row.get("finished_at"):
                 seconds = max(0, round((parse_iso_datetime(row["finished_at"]) - parse_iso_datetime(row["started_at"])).total_seconds()))
-                duration = f"{seconds // 60}分{seconds % 60}秒" if seconds >= 60 else f"{seconds}秒"
+                duration = _t(f"{seconds % 60}秒", f"{seconds % 60}s")
+                if seconds >= 60:
+                    duration = _t(f"{seconds // 60}分", f"{seconds // 60}m ") + duration
             action = links(data, task_root)
             if row.get("error"):
                 action = f'<div class="error-detail">{esc(row["error"])}</div>'
             elif row["status"] == "running":
-                action = '<span class="muted">报告生成后可查看</span>'
+                action = f'<span class="muted">{_t("报告生成后可查看", "Available when the run finishes")}</span>'
             all_rows.append(
                 f'<tr><td><div class="date">{esc(at(row["started_at"]))}</div><div class="subline">{esc(row["id"][:8])}</div></td>'
                 f'<td>{badge(row["status"])}</td><td><span class="number">{number}</span></td><td>{delta(data)}</td>'
@@ -243,43 +261,57 @@ def write_index(store: ScheduleStore, root: Path) -> Path:
             )
         total = len(runs)
         done = len(successful)
-        task_metrics = metric("最近成功资产数", count_label, "FOFA 索引记录，按端点去重") + metric(
-            "累计执行", f"{total:,}", f"已完成 {done:,} 期 · 历史最多展示 365 期"
+        asset_count = _t("最近成功资产数", "Latest asset count")
+        last_check = _t("最近存活检测", "Latest liveness check")
+        task_metrics = metric(asset_count, count_label, _t("FOFA 索引记录，按端点去重", "Unique endpoints in the last successful run")) + metric(
+            _t("执行记录", "Runs shown"), f"{total:,}", _t(f"已完成 {done:,} 期 · 历史最多展示 365 期", f"Completed {done:,} · Up to 365 runs shown")
         )
         if result.get("liveness", {}).get("enabled"):
             probe = result["liveness"]
             task_metrics += metric(
-                "最近存活检测", f"{probe.get('responsive', 0):,}", f"已检测 {probe.get('checked', 0):,} 个目标；有响应数量"
+                last_check, f"{probe.get('responsive', 0):,}",
+                _t(f"有响应数量，已检测 {probe.get('checked', 0):,} 个目标", f"Responses from {probe.get('checked', 0):,} checks")
             )
         else:
-            task_metrics += metric("最近存活检测", "—", "最近成功轮次未启用检测")
-        task_metrics += metric("当前周期", timing_label(spec.timing), spec.timing.timezone)
+            detail = _t("最近成功轮次未启用检测", "Checks were off for the latest successful run") if done else _t("尚无成功记录", "No successful runs yet")
+            task_metrics += metric(last_check, "—", detail)
+        task_metrics += metric(_t("当前周期", "Frequency"), frequency, spec.timing.timezone)
         title = spec.name
-        notice = '<div class="notice">此任务已删除，不再调度；历史报告与执行记录保留。</div>' if item["deleted_at"] else ""
+        notice = ""
+        if item["deleted_at"]:
+            message = _t("此任务已删除，不再调度。历史报告与执行记录保留。", "This schedule was deleted. Past reports and run history remain available.")
+            notice = f'<div class="notice">{message}</div>'
+        headings = [
+            _t("执行时间", "Started"), _t("状态", "Status"), _t("资产数", "Assets"), _t("快照差异", "Changes"),
+            _t("存活检测", "Liveness"), _t("耗时", "Duration"), _t("报告", "Report"),
+        ]
+        headers = "".join(f"<th>{label}</th>" for label in headings)
         task_body = (
-            '<nav class="breadcrumbs"><a href="../index.html">← 返回报告总目录</a> &nbsp; / &nbsp; 任务历史</nav>'
-            f'<div class="hero"><div><div class="eyebrow">TASK HISTORY</div><h1>{esc(title)}</h1><p class="lead">{esc(spec.task)}</p>'
+            f'<nav class="breadcrumbs"><a href="../index.html">← {_t("返回报告总目录", "All scheduled reports")}</a> &nbsp; / &nbsp; {_t("任务历史", "Task history")}</nav>'
+            f'<div class="hero"><div><div class="eyebrow">{_t("任务历史", "TASK HISTORY")}</div><h1>{esc(title)}</h1><p class="lead">{esc(spec.task)}</p>'
             f'<div class="context">{badge(item["control_status"])}{tags}</div></div></div>{notice}<div class="metrics">{task_metrics}</div>'
-            '<section class="panel"><div class="panel-heading"><div><h2>资产数量趋势</h2><p>最近 30 期成功快照；每一期均可追溯至独立报告。</p></div>'
-            f'<span class="small muted">下次执行：{esc(next_at)}</span></div><div class="big-chart">{chart(runs, zone, large=True)}</div></section>'
-            '<section class="panel"><div class="panel-heading"><div><h2>执行历史</h2><p>新增 + · 减少 − · 字段变化 Δ；存活探测变化单独记录。</p></div>'
-            f'<span class="small muted">时间均为 {esc(spec.timing.timezone)}</span></div><div class="table-scroll"><table>'
-            "<thead><tr><th>执行时间</th><th>状态</th><th>资产数</th><th>快照差异</th><th>存活检测</th><th>耗时</th><th>报告</th></tr></thead><tbody>"
+            f'<section class="panel"><div class="panel-heading"><div><h2>{_t("资产数量趋势", "Asset count over time")}</h2>'
+            f'<p>{_t("最近 30 期成功快照，每一期均可追溯至独立报告。", "Up to 30 recent snapshots. Open an individual report below for details.")}</p></div>'
+            f'<span class="small muted">{_t("下次执行", "Next run")} {esc(next_at)}</span></div><div class="big-chart">{chart(runs, zone, large=True)}</div></section>'
+            f'<section class="panel"><div class="panel-heading"><div><h2>{_t("执行历史", "Run history")}</h2>'
+            f'<p>{_t("新增 + · 减少 − · 字段变化 Δ。存活探测变化单独记录。", "Added + · Removed − · Changed fields Δ. Liveness changes are tracked separately.")}</p></div>'
+            f'<span class="small muted">{_t("时间均为", "All times in")} {esc(spec.timing.timezone)}</span></div><div class="table-scroll"><table>'
+            f"<thead><tr>{headers}</tr></thead><tbody>"
             + (
                 "".join(all_rows)
                 if all_rows
-                else '<tr><td colspan="7"><div class="empty"><strong>任务已就绪，等待首次执行</strong>首份报告生成后会显示在这里。</div></td></tr>'
+                else f'<tr><td colspan="7"><div class="empty"><strong>{_t("暂无执行记录", "No runs yet")}</strong>{_t("首份报告生成后会显示在这里。", "The first report will appear here.")}</div></td></tr>'
             )
             + "</tbody></table></div></section>"
         )
         write(task_root / "index.html", document(title, task_body))
         card = (
             f'<article class="card" data-task-card data-state="{esc(item["control_status"])}" data-search="{esc((spec.name + " " + spec.task).lower())}">'
-            f'<div class="card-top"><div><div class="overline">任务 {esc(item["id"][:8])}</div><h3><a href="{item["id"]}/index.html">{esc(title)}</a></h3></div>{badge(item["control_status"])}</div>'
-            f'<p class="desc">{esc(spec.task)}</p><div class="card-body"><div><div class="overline">最近成功资产数</div><div class="asset-count">{count_label}</div>'
-            f'<div class="chart-note">{done} 期成功快照</div></div><div>{chart(runs, zone)}</div></div><div class="mini-meta">{tags}</div>'
-            f'<div class="next"><span>下次执行 <strong>{esc(next_at)}</strong></span><span>最近 {badge(latest.get("status", "待执行"))}</span></div>'
-            f'<div class="card-actions"><a class="link" href="{item["id"]}/index.html">查看执行历史 →</a>{links(result, task_root, prefix=item["id"] + "/")}</div></article>'
+            f'<div class="card-top"><div><div class="overline">{_t("任务", "Task")} {esc(item["id"][:8])}</div><h3><a href="{item["id"]}/index.html">{esc(title)}</a></h3></div>{badge(item["control_status"])}</div>'
+            f'<p class="desc">{esc(spec.task)}</p><div class="card-body"><div><div class="overline">{asset_count}</div><div class="asset-count">{count_label}</div>'
+            f'<div class="chart-note">{_t(f"{done} 期成功快照", f"Snapshots · {done}")}</div></div><div>{chart(runs, zone)}</div></div><div class="mini-meta">{tags}</div>'
+            f'<div class="next"><span>{_t("下次执行", "Next run")} <strong>{esc(next_at)}</strong></span><span>{_t("最近", "Latest")} {badge(latest.get("status", "pending"))}</span></div>'
+            f'<div class="card-actions"><a class="link" href="{item["id"]}/index.html">{_t("查看执行历史", "View run history")} →</a>{links(result, task_root, prefix=item["id"] + "/")}</div></article>'
         )
         (archives if item["deleted_at"] else cards).append(card)
         if not item["deleted_at"]:
@@ -288,32 +320,34 @@ def write_index(store: ScheduleStore, root: Path) -> Path:
             latest_sum += int(count or 0)
             active_count += int(bool(item["enabled"]))
     summary = (
-        metric("管理中的任务", f"{len(cards):,}", f"其中 {active_count:,} 个已启用")
-        + metric("成功执行", f"{success_runs:,}", f"共 {total_runs:,} 次执行记录")
-        + metric("最近快照记录", f"{latest_sum:,}", "各任务最近成功记录之和，跨任务未去重")
-        + metric("历史归档", f"{len(archives):,}", "已删除任务的报告仍可追溯")
+        metric(_t("管理中的任务", "Schedules"), f"{len(cards):,}", _t(f"其中 {active_count:,} 个已启用", f"Active · {active_count:,}"))
+        + metric(_t("成功执行", "Successful runs"), f"{success_runs:,}", _t(f"共 {total_runs:,} 次执行记录", f"Total runs shown · {total_runs:,}"))
+        + metric(_t("最近快照记录", "Latest snapshot totals"), f"{latest_sum:,}", _t("各任务最近成功记录之和，跨任务未去重", "The same endpoint can appear in several schedules."))
+        + metric(_t("历史归档", "Archived schedules"), f"{len(archives):,}", _t("已删除任务的报告仍可追溯", "Reports remain available for deleted schedules."))
     )
     stamp = datetime.now(ZoneInfo("Asia/Shanghai")).strftime("%Y-%m-%d %H:%M:%S")
+    heading = _t("计划任务报告总目录", "Scheduled reports")
+    options = "".join(f'<option value="{key}">{_t(*STATE[key])}</option>' for key in ("active", "paused", "stopped", "deleted"))
     body = (
-        '<div class="hero"><div><div class="eyebrow">SCHEDULED INTELLIGENCE</div><h1>计划任务报告总目录</h1>'
-        '<p class="lead">追踪每轮测绘、资产变化与存活结果。所有报告按任务归档，随执行自动更新。</p></div>'
-        f'<div class="stamp">目录更新 {stamp} · 上海时间</div></div><div class="metrics">{summary}</div>'
-        '<div class="toolbar"><h2>任务概览</h2><div class="tools"><input data-search type="search" placeholder="搜索任务名称或需求" aria-label="搜索任务">'
-        '<select data-state aria-label="筛选任务状态"><option value="">全部状态</option><option value="active">启用</option><option value="paused">暂停</option><option value="stopped">停止</option><option value="deleted">已删除</option></select></div></div>'
+        f'<div class="hero"><div><div class="eyebrow">{_t("定期盘点", "INVENTORY HISTORY")}</div><h1>{heading}</h1>'
+        f'<p class="lead">{_t("追踪每轮测绘、资产变化与存活结果。所有报告按任务归档，随执行自动更新。", "Review inventory changes and service responses by schedule. The index updates after each run.")}</p></div>'
+        f'<div class="stamp">{_t("目录更新", "Updated")} {stamp} · {_t("上海时间", "Asia/Shanghai")}</div></div><div class="metrics">{summary}</div>'
+        f'<div class="toolbar"><h2>{_t("任务概览", "Schedule overview")}</h2><div class="tools"><input data-search type="search" placeholder="{_t("搜索任务名称或需求", "Search names or descriptions")}" aria-label="{_t("搜索任务", "Search schedules")}">'
+        f'<select data-state aria-label="{_t("筛选任务状态", "Filter by status")}"><option value="">{_t("全部状态", "All statuses")}</option>{options}</select></div></div>'
         '<div class="grid">'
         + (
             "".join(cards)
             if cards
-            else '<div class="empty"><strong>暂无计划任务。</strong>在 FofaMap 主菜单的「计划任务」中创建任务。</div>'
+            else f'<div class="empty"><strong>{_t("暂无计划任务。", "No schedules yet")}</strong>{_t("在 FofaMap 主菜单的「计划任务」中创建任务。", "Choose Schedules in the FofaMap main menu to create one.")}</div>'
         )
-        + '</div><div class="empty" data-filter-empty hidden><strong>没有匹配的任务</strong>请调整搜索词或状态筛选。</div>'
+        + f'</div><div class="empty" data-filter-empty hidden><strong>{_t("没有匹配的任务", "No matching schedules")}</strong>{_t("请调整搜索词或状态筛选。", "Try a different search or status filter.")}</div>'
         + (
-            f'<details class="archive"><summary>已删除任务的历史报告 · {len(archives)} 个归档</summary><div class="grid">'
+            f'<details class="archive"><summary>{_t("已删除任务的历史报告", "Reports for deleted schedules")} · {len(archives)}</summary><div class="grid">'
             + "".join(archives)
             + "</div></details>"
             if archives
             else ""
         )
     )
-    write(root / "index.html", document("FofaMap 计划任务报告总目录", body))
+    write(root / "index.html", document(f"FofaMap {heading}", body))
     return root / "index.html"

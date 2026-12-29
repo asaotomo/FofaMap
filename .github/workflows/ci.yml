@@ -31,6 +31,24 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           ./.venv/Scripts/python.exe scripts/check_installation.py
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Verify local Windows launcher in a fresh folder
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $dst = Join-Path $env:RUNNER_TEMP 'FofaMap 新手 (local)'
+          New-Item -ItemType Directory -Path $dst | Out-Null
+          git archive --format zip HEAD -o "$env:RUNNER_TEMP/launcher.zip"
+          Expand-Archive -LiteralPath "$env:RUNNER_TEMP/launcher.zip" -DestinationPath $dst
+          Set-Location -LiteralPath $dst
+          $original = [Environment]::GetEnvironmentVariable('Path', 'User')
+          $first = & .\start.bat --version
+          if ($LASTEXITCODE -ne 0 -or $first -notmatch 'FofaMap, version') { throw 'Initial launch failed' }
+          if (Test-Path 'config/settings.yaml') { throw 'First-run settings were unexpectedly written' }
+          $env:PIP_NO_INDEX = '1'
+          $second = & .\start.bat --version
+          if ($LASTEXITCODE -ne 0 -or $second -ne $first) { throw 'Repeat launch failed' }
+          if ($original -ne [Environment]::GetEnvironmentVariable('Path', 'User')) { throw 'Local launch changed PATH' }
+          if ((Get-ChildItem 'results/install/*.log').Count -ne 1) { throw 'Unexpected reinstall' }
       - name: Install on macOS or Linux
         if: runner.os != 'Windows'
         shell: bash

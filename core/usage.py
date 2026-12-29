@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import Any
 
 
-def run_usage_parts(run: Any, language: str = "zh") -> dict[str, str]:
+def run_usage_parts(run: Any, language: str = "zh", *, label_tokens: bool = False) -> dict[str, str]:
     """Start clock, elapsed time, and combined model tokens for one run."""
     english = language == "en"
     finished = run.finished_at or run.started_at
@@ -22,6 +22,8 @@ def run_usage_parts(run: Any, language: str = "zh") -> dict[str, str]:
             if english
             else f"{total:,}（输入 {incoming:,} · 输出 {outgoing:,}）"
         )
+        if label_tokens:
+            tokens = ("Tokens " if english else "Token ") + tokens
     return {"started": started, "elapsed": elapsed, "tokens": tokens}
 
 

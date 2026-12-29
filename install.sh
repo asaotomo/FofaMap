@@ -7,13 +7,15 @@ INDEX_URL="${FOFAMAP_PIP_INDEX_URL:-}"
 PYTHON_REQUEST="${FOFAMAP_PYTHON:-3.12}"
 ACTION=''
 INSTALL_LANGUAGE=''
+QUICK_START=0
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --index-url) INDEX_URL="${2:?missing index URL}"; shift 2 ;;
     --python) PYTHON_REQUEST="${2:?missing Python executable/version}"; shift 2 ;;
     --action) ACTION="${2:?missing action}"; shift 2 ;;
     --language) INSTALL_LANGUAGE="${2:?missing language}"; shift 2 ;;
-    --help|-h) printf '%s\n' 'Usage: bash install.sh [--language zh|en] [--action install|repair|uninstall] [--python PATH_OR_VERSION] [--index-url HTTPS_URL]'; exit 0 ;;
+    --quick-start) QUICK_START=1; shift ;;
+    --help|-h) printf '%s\n' 'Usage: bash install.sh [--language zh|en] [--action install|repair|uninstall] [--python PATH_OR_VERSION] [--index-url HTTPS_URL] [--quick-start]' 'For automatic local setup and launch, use bash start.sh.'; exit 0 ;;
     *) printf 'Unknown option: %s\n' "$1" >&2; exit 2 ;;
   esac
 done
@@ -21,18 +23,48 @@ case "$ACTION" in ''|install|repair|uninstall) ;; *) echo 'Action must be instal
 case "$INSTALL_LANGUAGE" in ''|zh|en) ;; *) echo 'Language must be zh or en.' >&2; exit 2 ;; esac
 case "$INDEX_URL" in ''|https://*) ;; *) echo 'The package index must use HTTPS.' >&2; exit 2 ;; esac
 [ -z "$INDEX_URL" ] || export PIP_INDEX_URL="$INDEX_URL"
+if [ -z "${PIP_TIMEOUT:-}${PIP_DEFAULT_TIMEOUT:-}" ]; then export PIP_DEFAULT_TIMEOUT=75; fi
+export UV_HTTP_TIMEOUT="${UV_HTTP_TIMEOUT:-90}"
 [ -f pyproject.toml ] && [ -f fofamap.py ] || { echo 'Extract the entire source ZIP before installing.' >&2; exit 2; }
 source "$ROOT/scripts/install_lifecycle.sh"
-fofamap_choose_language
-[ "$ACTION" != cancel ] || { echo 'Cancelled / 已取消。'; exit 0; }
-fofamap_choose_action
+if [ "$QUICK_START" = 1 ]; then
+  case "$ACTION" in ''|install) ACTION=install ;; *) echo 'Quick start only supports a local installation.' >&2; exit 2 ;; esac
+  fofamap_choose_language </dev/null
+else
+  fofamap_choose_language
+  [ "$ACTION" != cancel ] || { echo 'Cancelled / 已取消。'; exit 0; }
+  fofamap_choose_action
+fi
 case "$ACTION" in cancel) echo 'Cancelled / 已取消。'; exit 0 ;; uninstall) fofamap_uninstall; exit $? ;; esac
-mkdir -p results/install
+if ! mkdir -p results/install || [ ! -w results/install ]; then
+  fofamap_text '无法写入安装日志。请解压到有写入权限的本地文件夹。' 'Cannot write the log. Extract into a writable local folder.' >&2
+  exit 1
+fi
 LOG="$ROOT/results/install/$(date +%Y%m%d-%H%M%S)-unix.log"
-exec > >(tee -a "$LOG") 2>&1
-trap 'rc=$?; if [ "$rc" -ne 0 ]; then printf "\nInstallation stopped (exit %s). Log: %s\n" "$rc" "$LOG"; fi' EXIT
+fofamap_install_logged() {
+installation_exit() {
+  if [ "$1" -ne 0 ]; then
+    fofamap_text '安装中止。请检查网络和目录写入权限后重试，或运行 bash install.sh 进行修复。' \
+      'Installation stopped. Check the network and folder permissions, then retry or run bash install.sh for repair.'
+    printf '%s %s\n' "$(fofamap_text '日志：' 'Log:')" "$LOG"
+  fi
+}
+trap 'installation_exit "$?"' EXIT
 printf '\nFofaMap installation / %s %s\n' "$(uname -s)" "$(uname -m)"
-fofamap_text '[1/6] 查找兼容的 Python（3.10 或以上、64 位）' '[1/6] Finding a compatible Python (3.10 or later, 64-bit)'
+if [ "$QUICK_START" = 1 ]; then
+  fofamap_text '正在准备本地环境。请保持联网，无需管理员权限。' 'Preparing this folder. Stay online. No administrator rights needed.'
+  # Automatic setup must not modify an external or unrelated virtual environment.
+  if [ -L .venv ] || [ -L .venv/bin ] || [ -L .venv/pyvenv.cfg ] || [ -L .fofamap-tools ] || [ -d .venv/Scripts ]; then
+    fofamap_text '检测到链接或其他系统的环境。请在本地新文件夹中解压。' 'Linked or non-Unix environment. Extract into a fresh local folder.'
+    exit 2
+  fi
+  if [ -e .venv ] && ! fofamap_managed_environment "$ROOT" && \
+     ! { [ -f .venv/.fofamap-preparing ] && [ ! -L .venv/.fofamap-preparing ] && [ "$(cat .venv/.fofamap-preparing)" = "$ROOT" ]; }; then
+    fofamap_text '保留了已有的 .venv。请解压到新文件夹，或手动确认修复。' 'Kept an unverified .venv. Extract into a new folder or review it before manual repair.'
+    exit 2
+  fi
+fi
+fofamap_text '[1/6] 查找兼容的 Python（3.10–3.13、64 位）' '[1/6] Finding a compatible Python (3.10–3.13, 64-bit)'
 compatible() { "$1" -c 'import sys,struct;sys.exit(not((3,10) <= sys.version_info < (3,14) and struct.calcsize("P")==8))' >/dev/null 2>&1; }
 PYTHON=''
 if [ -f .venv/pyvenv.cfg ] && [ -x .venv/bin/python ] && compatible "$ROOT/.venv/bin/python" && \
@@ -46,6 +78,10 @@ fi
 if [ -z "$PYTHON" ]; then
   for candidate in "$PYTHON_REQUEST" "python$PYTHON_REQUEST" python3.13 python3.12 python3.11 python3.10 python3 python; do
     resolved="$(command -v "$candidate" 2>/dev/null || true)"
+    # On a clean Mac this can be a developer-tools installer stub, not a Python runtime.
+    if [ "$resolved" = /usr/bin/python3 ] && [ "$(uname -s)" = Darwin ] && ! xcode-select -p >/dev/null 2>&1; then
+      continue
+    fi
     if [ -n "$resolved" ] && compatible "$resolved"; then PYTHON="$resolved"; break; fi
   done
 fi
@@ -67,6 +103,12 @@ if [ ! -x .venv/bin/python ]; then
   esac
   TOOL_DIR="$ROOT/.fofamap-tools"
   UV="$TOOL_DIR/uv-$VERSION-$TARGET"
+  if [ "$QUICK_START" = 1 ] && [ -e "$TOOL_DIR" ] && \
+     { [ ! -f "$TOOL_DIR/.fofamap-managed" ] || [ -L "$TOOL_DIR/.fofamap-managed" ] || \
+       [ "$(cat "$TOOL_DIR/.fofamap-managed")" != 'FofaMap managed tools v1' ]; }; then
+    fofamap_text '保留了已有工具目录。请解压到新文件夹。' 'Kept an unverified tools directory. Extract into a new folder.'
+    exit 2
+  fi
   mkdir -p "$TOOL_DIR"
   printf '%s\n' 'FofaMap managed tools v1' > "$TOOL_DIR/.fofamap-managed"
   if [ ! -x "$UV" ]; then
@@ -95,20 +137,37 @@ else
   fofamap_text '[2/6] 使用项目独立环境' '[2/6] Using the project virtual environment'
 fi
 PYTHON="$ROOT/.venv/bin/python"
+if [ "$QUICK_START" = 1 ] && [ ! -e .venv/.fofamap-preparing ]; then
+  (set -C; printf '%s\n' "$ROOT" > .venv/.fofamap-preparing)
+fi
 "$PYTHON" -c 'import platform,sys;print("Python:",sys.version.split()[0],platform.machine());print("Executable:",sys.executable)'
 fofamap_text '[3/6] 更新独立环境中的安装工具' '[3/6] Updating pip inside .venv'
 if ! "$PYTHON" -m pip --version >/dev/null 2>&1; then
   "$PYTHON" -m ensurepip --upgrade
 fi
-"$PYTHON" -m pip install --upgrade pip "hatchling>=1.27" "editables>=0.5" --only-binary=:all: --disable-pip-version-check --no-input
-fofamap_text '[4/6] 安装 FofaMap 与预编译依赖' '[4/6] Installing FofaMap and prebuilt dependencies'
-PIP_ARGS=(--no-build-isolation -e "$ROOT" --only-binary=:all: --disable-pip-version-check --no-input)
+PIP_OPTIONS=(--only-binary=:all: --disable-pip-version-check --no-input)
+if [ "$QUICK_START" = 1 ]; then PIP_OPTIONS+=(--quiet); fi
+"$PYTHON" -m pip install --upgrade pip "hatchling>=1.27" "editables>=0.5" "${PIP_OPTIONS[@]}"
+fofamap_text '[4/6] 正在下载并安装依赖，首次可能需要几分钟，请保持窗口打开。' \
+  '[4/6] Installing dependencies. Leave this window open. The first download may take a few minutes.'
+PIP_ARGS=(--no-build-isolation -e "$ROOT" "${PIP_OPTIONS[@]}")
 if [ "$ACTION" = repair ]; then PIP_ARGS+=(--force-reinstall); fi
 "$PYTHON" -m pip install "${PIP_ARGS[@]}"
-"$PYTHON" scripts/install_language.py --language "$INSTALL_LANGUAGE"
+if [ "$QUICK_START" = 0 ]; then "$PYTHON" scripts/install_language.py --language "$INSTALL_LANGUAGE"; fi
 fofamap_text '[5/6] 验证命令行和 MCP（不消耗查询或模型额度）' '[5/6] Verifying CLI and MCP without FOFA/model requests'
 "$PYTHON" scripts/check_installation.py
+if [ "$QUICK_START" = 1 ]; then
+  "$PYTHON" scripts/register_command.py --local-only
+  if [ ! -e .fofamap-language ] && [ ! -L .fofamap-language ]; then
+    (set -C; printf '%s\n' "$INSTALL_LANGUAGE" > .fofamap-language)
+  fi
+  rm -f -- .venv/.fofamap-preparing
+  fofamap_text '[6/6] 准备完成。下次仍可双击 start.command 或运行 bash start.sh。' \
+    '[6/6] Ready. Use start.command or bash start.sh again next time.'
+  exit 0
+fi
 "$PYTHON" scripts/register_command.py
+rm -f -- .venv/.fofamap-preparing
 export PATH="$HOME/.local/bin:$PATH"
 if [ -t 0 ] && [ -z "${CI:-}" ]; then
   fofamap_text $'\n[6/6] 进入账号与模型配置，请按以下提示操作。' $'\n[6/6] Opening account and model setup. Follow the prompts below.'
@@ -121,3 +180,7 @@ else
 fi
 fofamap_text $'\n安装完成。新开终端输入 fofamap\n账号/模型配置：fofamap --setup' $'\nReady. Open a new terminal and run: fofamap\nAccount/model setup: fofamap --setup'
 printf '%s %s\n' "$(fofamap_text '日志：' 'Log:')" "$LOG"
+}
+# A normal pipe works on systems where Bash process substitution (/dev/fd) is
+# unavailable. Keep errexit inside the pipeline and preserve either failure.
+fofamap_install_logged 2>&1 | tee -a "$LOG"

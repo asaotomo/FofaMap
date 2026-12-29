@@ -6,7 +6,9 @@ import re
 from functools import wraps
 
 from core.api_errors import CURSOR_EXPIRED_CODES, api_error_code
-from core.models import FofaError
+from core.models import FofaError, FofaErrorCode
+from core.quota_guard import BudgetStop
+from core.transport import INTERRUPTIONS, transport_error
 
 
 def redact(message: str) -> str:
@@ -17,6 +19,15 @@ def redact(message: str) -> str:
 
 
 def error_payload(exc: Exception, *, tool: str = "") -> dict:
+    if isinstance(exc, INTERRUPTIONS):
+        exc = transport_error()
+    if tool in {"fofa_export", "fofa_export_resume"} and isinstance(exc, FofaError) and exc.code == FofaErrorCode.TRANSPORT_ERROR and exc.retryable:
+        return {"error": True, "code": "transport_error", "retryable": True,
+                "message": "Remote connection interrupted. Check usage before retrying the export.",
+                "action": "check_usage_before_retry", "tool": tool}
+    if isinstance(exc, BudgetStop):
+        return {"error": True, "code": "budget_stop", "message": str(exc), "retryable": False,
+                "action": "stop_and_check_quota", "tool": tool}
     if isinstance(exc, FofaError):
         data = exc.as_dict()
         code = data["code"]
@@ -60,7 +71,7 @@ def error_payload(exc: Exception, *, tool: str = "") -> dict:
         code, action = "scanning_disabled", "configure_scanning"
     elif "allowlist" in message:
         code, action = "scope_not_allowed", "choose_allowed_templates"
-    elif "approval" in message or "token" in message:
+    elif "approval" in message or ("token" in message and "resume" not in message):
         code, action = "approval_required", "obtain_new_approval"
     return {"error": True, "code": code, "message": message or type(exc).__name__, "retryable": False, "action": action, "tool": tool}
 

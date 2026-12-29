@@ -12,7 +12,7 @@ from config import load_config, settings
 from core.agent import AgentQuery, AgentRun, AgentState, AgentStep, FofaAgent, _asset_identity, _local_search_summary
 from core.client import FofaClient
 from core.liveness import probe_scheduled_assets, resolve_liveness
-from core.models import SearchRequest
+from core.models import FofaError, SearchRequest
 from core.report import write_agent_report
 from core.schedules import (
     ScheduleInactiveError,
@@ -22,6 +22,7 @@ from core.schedules import (
     compare_snapshots,
     write_schedule_index,
 )
+from providers.base import ProviderError
 from providers.registry import ProviderRegistry, ProviderRouter
 from service.paths import database_url, output_root
 from utils.datetime_compat import parse_iso_datetime
@@ -31,14 +32,45 @@ def schedule_store() -> ScheduleStore:
     return ScheduleStore(database_url())
 
 
+def _has_snapshot(row: dict) -> bool:
+    """Legacy completed rows can lack a usable snapshot. A genuinely empty inventory is valid."""
+    result = row.get("result")
+    if row.get("status") != "completed" or row.get("error") is not None:
+        return False
+    finished_at = row.get("finished_at")
+    if not isinstance(finished_at, str):
+        return False
+    try:
+        parse_iso_datetime(finished_at)
+    except ValueError:
+        return False
+    snapshot = result.get("snapshot") if isinstance(result, dict) else None
+    if not isinstance(snapshot, dict):
+        return False
+    count = snapshot.get("count")
+    assets = snapshot.get("assets")
+    if type(count) is not int or count < 0 or type(result.get("count")) is not int or result["count"] != count:
+        return False
+    if not isinstance(assets, list):
+        return False
+    if len(assets) > count or (count and not assets) or (snapshot.get("complete") and len(assets) != count):
+        return False
+    return all(isinstance(asset, dict) for asset in assets)
+
+
 async def execute_schedule(item: dict, store: ScheduleStore) -> dict:
     request = ScheduleRequest.model_validate(item["spec"])
     run_id = store.begin_run(item["id"])
-    started_at = datetime.now(timezone.utc).astimezone(ZoneInfo(request.timing.timezone))
-    registry = ProviderRegistry(settings, execution_mode="service")
-    router = ProviderRouter(registry)
-    folder = output_root() / "schedules" / item["id"] / run_id
+    registry = None
+
+    def failure(code: str) -> dict:
+        return {"error": store.finish_run(item, run_id, None, {"code": code})}
+
     try:
+        started_at = datetime.now(timezone.utc).astimezone(ZoneInfo(request.timing.timezone))
+        registry = ProviderRegistry(settings, execution_mode="service")
+        router = ProviderRouter(registry)
+        folder = output_root() / "schedules" / item["id"] / run_id
         async with FofaClient(max_retries=1) as client:
             await client.account()
             if not request.queries:
@@ -48,13 +80,14 @@ async def execute_schedule(item: dict, store: ScheduleStore) -> dict:
                     max_pages=request.max_pages,
                     fields=request.fields,
                     smart_fields=False,
+                    web_search=False,
                     report_language=request.language,
                     sample=False,
                 )
+                if run.error is not None or run.state == AgentState.FAILED:
+                    return failure((run.error or {}).get("code", "agent_error"))
                 if run.action.value != "fofa_search":
-                    raise ValueError(
-                        "Scheduled trend tracking needs an asset inventory, not host/stats aggregate mode; supply explicit queries"
-                    )
+                    return failure("inventory_required")
             else:
                 run = AgentRun(intent=request.task, fields=request.fields)
                 seen = set()
@@ -68,7 +101,8 @@ async def execute_schedule(item: dict, store: ScheduleStore) -> dict:
                     run.queries.append(query_run)
                     run.query = run.query or query
                     if request.analyze:
-                        run.steps.append(AgentStep(state=AgentState.EXECUTE, detail=f"Scheduled fixed query: {query}"))
+                        label = "Scheduled fixed query" if request.language == "en" else "定时任务固定查询"
+                        run.steps.append(AgentStep(state=AgentState.EXECUTE, detail=f"{label} · {query}"))
                     async for page in client.iter_search(
                         SearchRequest(
                             query=query,
@@ -93,8 +127,6 @@ async def execute_schedule(item: dict, store: ScheduleStore) -> dict:
                 run.result_count = len(run.assets)
                 run.state = AgentState.COMPLETED
                 run.sample_stop_reason = "complete" if complete else "page_window"
-            if run.error:
-                raise ValueError(str(run.error))
             # Liveness has its own opt-in/default; Nuclei scanning still needs separate approval.
             run.scan_requested_by_user = False
             run.scan_recommended = False
@@ -116,7 +148,7 @@ async def execute_schedule(item: dict, store: ScheduleStore) -> dict:
                 )
             if alive_enabled and not request.analyze:
                 run.summary, run.summary_source = _local_search_summary(run, language=request.language), "local"
-            history = [row for row in store.runs(item["id"], 365) if row["status"] == "completed"]
+            history = [row for row in store.runs(item["id"], 365) if _has_snapshot(row)]
             previous = history[0]["result"]["snapshot"] if history else None
             delta = compare_snapshots(previous, run)
             if request.analyze:
@@ -129,8 +161,10 @@ async def execute_schedule(item: dict, store: ScheduleStore) -> dict:
                             "Use only supplied evidence. A missing indexed record is not an offline service; "
                             "a fingerprint is not a vulnerability. "
                             "Use supplied liveness observations when enabled; do not claim this run was passive-only then. "
-                            "HTTP 4xx/5xx is still a response; TLS indicates certificate trust failure; Open means TCP connectivity. "
-                            "A timeout is not proof of asset removal. No Nuclei scan was executed. "
+                            "Count HTTP responses including 4xx/5xx and TCP connections as responses only, never proof of health. "
+                            "HTTP 429 is a subset of responses. TLS handshake or verification errors and DNS errors are inconclusive. "
+                            "Deferred and blocked targets were not checked. Count repeated rows separately from unique targets. "
+                            "A timeout cannot confirm removal. No Nuclei scan was executed. "
                             "If comparisons are incomplete or scope changed, explicitly limit the conclusion. "
                             "is_initial_baseline=false means a previous reference exists, not that the baseline is missing. "
                             "Do not invent urgency/priority labels or absence of risk from unchanged counts. Keep it under 350 words."
@@ -161,7 +195,7 @@ async def execute_schedule(item: dict, store: ScheduleStore) -> dict:
             for step in run.steps:
                 step.started_at = step.started_at.astimezone(ZoneInfo(request.timing.timezone))
             report = write_agent_report(run, folder / "report.md", language=request.language)
-            at = run.finished_at.astimezone().isoformat(timespec="seconds")
+            at = run.finished_at.isoformat(timespec="seconds")
             trend = [
                 {
                     "at": parse_iso_datetime(row["finished_at"])
@@ -193,22 +227,30 @@ async def execute_schedule(item: dict, store: ScheduleStore) -> dict:
                 "baseline": delta["baseline"],
                 "liveness": run.liveness,
             }
-            store.finish_run(item, run_id, result)
-            return result
+        store.finish_run(item, run_id, result)
+        return result
     except asyncio.CancelledError:
-        store.finish_run(item, run_id, None, "Execution cancelled; no empty snapshot was recorded", cancelled=True)
+        store.finish_run(item, run_id, None, cancelled=True)
         raise
-    except Exception as exc:
-        store.finish_run(item, run_id, None, str(exc))
-        return {"error": str(exc)}
+    except FofaError as exc:
+        return failure(exc.code.value)
+    except ProviderError as exc:
+        return failure(exc.code)
+    except asyncio.TimeoutError:
+        return failure("deadline_exceeded")
+    except Exception:
+        return failure("schedule_error")
     finally:
-        await registry.aclose()
+        if registry is not None:
+            await registry.aclose()
         write_schedule_index(store, output_root() / "schedules")
 
 
-async def run_due(store: ScheduleStore | None = None) -> list[dict]:
+async def run_due(store: ScheduleStore | None = None, *, heartbeat: bool = True) -> list[dict]:
+    """Claim and run due tasks. One-shot calls do not publish a fake persistent-worker heartbeat."""
     store = store or schedule_store()
-    store.heartbeat()
+    if heartbeat:
+        store.heartbeat()
     outcomes = []
 
     async def pulse():
@@ -216,7 +258,7 @@ async def run_due(store: ScheduleStore | None = None) -> list[dict]:
             await asyncio.sleep(30)
             store.heartbeat()
 
-    ticker = asyncio.create_task(pulse())
+    ticker = asyncio.create_task(pulse()) if heartbeat else None
     try:
         for item in store.claim_due():
             if not store.get(item["id"], include_deleted=True)["enabled"]:
@@ -248,8 +290,9 @@ async def run_due(store: ScheduleStore | None = None) -> list[dict]:
                 watcher.cancel()
                 await asyncio.gather(watcher, return_exceptions=True)
     finally:
-        ticker.cancel()
-        await asyncio.gather(ticker, return_exceptions=True)
+        if ticker is not None:
+            ticker.cancel()
+            await asyncio.gather(ticker, return_exceptions=True)
     return outcomes
 
 
@@ -263,7 +306,7 @@ def main() -> None:
 
     async def loop():
         while True:
-            result = await run_due()
+            result = await run_due(heartbeat=not args.once)
             if result:
                 print(
                     json.dumps(

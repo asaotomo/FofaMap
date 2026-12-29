@@ -7,7 +7,7 @@ import base64
 import hashlib
 import random
 import time
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
 from typing import Any
@@ -18,9 +18,10 @@ import httpx
 
 from config import load_config, settings
 from core.api_errors import CURSOR_EXPIRED_CODES, api_error_code
-from core.fields import fofa_request_fields, search_page_size
+from core.fields import fofa_request_fields, normalize_stats_aggs, search_page_size
 from core.membership import capability_error, capped_requests_per_second, membership_from_account
 from core.models import AssetRecord, FofaError, FofaErrorCode, SearchPage, SearchRequest
+from core.transport import INTERRUPTIONS, transport_error
 from core.version import VERSION
 from utils.logger import logger
 
@@ -83,6 +84,7 @@ class FofaClient:
         self.user_info: dict[str, Any] | None = None
         self.headers = {"User-Agent": f"FofaMap/{VERSION}"}
         self.cursor_page_fallback: str | None = None
+        self.before_search_attempt: Callable[[int], None] | None = None
         self.request_count = 0
         self.fetched_records = 0
         self.reported_charge: float | None = None
@@ -166,6 +168,8 @@ class FofaClient:
                 async with self._semaphore:
                     if endpoint:
                         await _endpoint_limiter(self.base_url, self.key, endpoint).wait()
+                    if endpoint in {"search", "stats"} and self.before_search_attempt is not None:
+                        self.before_search_attempt(request_params["size"])
                     self.request_count += 1
                     response = await client.get(f"{self.base_url}{path}", params=request_params, headers=self.headers)
                 if response.status_code == 429 or response.status_code >= 500:
@@ -196,8 +200,8 @@ class FofaClient:
                 if endpoint:
                     self._record_charge(data)
                 return data
-            except (httpx.TimeoutException, httpx.NetworkError) as exc:
-                last_error = FofaError(FofaErrorCode.TRANSPORT_ERROR, str(exc), retryable=True)
+            except INTERRUPTIONS as exc:
+                last_error = transport_error()
                 if attempt >= self.max_retries:
                     raise last_error from exc
                 await asyncio.sleep(0.5 * (2**attempt) + random.uniform(0, 0.2))
@@ -291,18 +295,38 @@ class FofaClient:
             metadata={k: v for k, v in data.items() if k not in {"results", "fields", "next", "next_cursor"}},
         )
 
-    async def iter_search(self, request: SearchRequest) -> AsyncIterator[SearchPage]:
+    async def iter_search(
+        self, request: SearchRequest, *, start_offset: int = 0, force_numbered: bool = False,
+    ) -> AsyncIterator[SearchPage]:
+        """Yield a bounded search window.
+
+        ``start_offset`` skips that many rows of the first fetched page. The
+        export resume path combines it with ``force_numbered=True`` so a
+        recorded row offset can be resumed without repeating or dropping a
+        partially collected page. Ordinary search/export calls leave both at
+        their defaults and keep their existing cursor semantics.
+        """
+        if type(start_offset) is not int or start_offset < 0:
+            raise ValueError("start_offset must be a non-negative integer")
+        if force_numbered and request.cursor:
+            raise ValueError("force_numbered cannot be combined with an explicit cursor")
         request = request.model_copy(update={"size": search_page_size(request.size, request.fields)})
         cursor = request.cursor
         page_number = request.page
         # start_page > 1 uses FOFA's numbered /search/all window (2.0 semantics).
         # Page 1 keeps cursor pagination so large exports stay continuous.
-        use_cursor = bool(request.cursor) or request.continuous or request.page <= 1
+        use_cursor = not force_numbered and (
+            bool(request.cursor) or request.continuous or request.page <= 1
+        )
+        skip_remaining = start_offset
         seen: set[tuple[Any, ...]] = set()
         emitted = 0
         spent = 0.0
         fetched = 0
-        for _ in range(request.max_pages):
+        raw_fetched = 0
+        reported_total: int | None = None
+        total_changed = False
+        for attempt in range(request.max_pages):
             page_request = request.model_copy(
                 update={"cursor": cursor if use_cursor else None, "page": page_number, "continuous": use_cursor}
             )
@@ -334,6 +358,19 @@ class FofaClient:
                     raise
                 self.cursor_page_fallback = "continued"
             raw_count = len(page.records)
+            raw_fetched += raw_count
+            if page.total is not None:
+                total_changed = total_changed or (reported_total is not None and reported_total != page.total)
+                reported_total = page.total
+            if skip_remaining:
+                skipped = min(skip_remaining, len(page.records))
+                page.records = page.records[skipped:]
+                skip_remaining -= skipped
+                if skip_remaining:
+                    raise FofaError(
+                        FofaErrorCode.INVALID_RESPONSE,
+                        "The resumed page ended before the recorded row offset. Start a new export.",
+                    )
             if request.dedupe_by:
                 filtered: list[AssetRecord] = []
                 for record in page.records:
@@ -348,9 +385,41 @@ class FofaClient:
             spent += float(page.consumed or 0)
             fetched += 1
             yield page
-            if emitted >= request.max_records or raw_count == 0:
+            reached_total = (not request.cursor and request.page <= 1 and reported_total is not None
+                             and reported_total >= raw_count > 0 and raw_fetched >= reported_total)
+            if emitted >= request.max_records or reached_total:
                 break
             if request.cost_budget is not None and spent >= request.cost_budget:
+                break
+            if raw_count == 0:
+                # FOFA's search/next cursor can return an empty page after its
+                # offset window while the stable population total still has
+                # rows available through numbered /search/all pages. Continue
+                # the same bounded request from the exact next full-page offset
+                # instead of reporting a misleading complete/early stop.
+                #
+                # Never redirect an explicit caller-supplied cursor: fofa_search_next
+                # promises to continue that cursor or stop. Only whole-page offsets
+                # can be mapped safely, and changing totals disable the fallback.
+                can_fill_from_numbered = (
+                    use_cursor
+                    and not request.cursor
+                    and not total_changed
+                    and reported_total is not None
+                    and raw_fetched > 0
+                    and raw_fetched < reported_total
+                    and raw_fetched % request.size == 0
+                    and emitted < request.max_records
+                )
+                if can_fill_from_numbered:
+                    if attempt + 1 >= request.max_pages:
+                        break
+                    use_cursor = False
+                    cursor = None
+                    page_number = raw_fetched // request.size + 1
+                    self.cursor_page_fallback = "numbered_after_empty"
+                    logger.debug(f"FOFA 游标提前返回空页，改用编号页从第 {page_number} 页自动补齐")
+                    continue
                 break
             if use_cursor:
                 cursor = page.next_cursor
@@ -379,7 +448,7 @@ class FofaClient:
 
     async def stats(self, query: str, fields: list[str], size: int = 5) -> dict[str, Any]:
         await self._require_api("stats")
-        return await self._request(
+        data = await self._request(
             "/api/v1/search/stats",
             {
                 "qbase64": self._encode_query(query),
@@ -387,6 +456,7 @@ class FofaClient:
                 "size": max(1, min(int(size), 1000)),
             },
         )
+        return normalize_stats_aggs(data)
 
     async def stats_search(self, query_str: str, fields: str = "title") -> dict[str, Any]:
         return await self.stats(query_str, [field.strip() for field in fields.split(",") if field.strip()])

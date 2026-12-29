@@ -97,8 +97,35 @@ fofamap_remove_profile_block() {
   rm -f -- "$temporary"
 }
 
+fofamap_launcher_matches() {
+  local launcher="$1" expected="$2" actual
+  [ -f "$launcher" ] && [ ! -L "$launcher" ] && [[ "$expected" =~ ^[a-f0-9]{64}$ ]] || return 1
+  if command -v shasum >/dev/null 2>&1; then
+    actual="$(shasum -a 256 < "$launcher")" || return 1
+  elif command -v sha256sum >/dev/null 2>&1; then
+    actual="$(sha256sum < "$launcher")" || return 1
+  else
+    return 1
+  fi
+  [ "${actual%% *}" = "$expected" ]
+}
+
+fofamap_managed_environment() {
+  local root="$1" marker="$1/.fofamap-install" venv="$1/.venv" magic recorded checksum extra
+  [ -f "$marker" ] && [ ! -L "$marker" ] && [ -r "$marker" ] || return 1
+  {
+    IFS= read -r magic && IFS= read -r recorded && IFS= read -r checksum || return 1
+    if IFS= read -r extra || [ -n "$extra" ]; then return 1; fi
+  } < "$marker"
+  [ "$magic" = 'FofaMap managed installation v1' ] && [ "$recorded" = "$root" ] || return 1
+  [ -d "$venv" ] && [ ! -L "$venv" ] && [ -d "$venv/bin" ] && [ ! -L "$venv/bin" ] || return 1
+  [ -f "$venv/pyvenv.cfg" ] && [ ! -L "$venv/pyvenv.cfg" ] || return 1
+  # A stale project marker can outlive an environment replaced by the user.
+  fofamap_launcher_matches "$venv/bin/fofamap" "$checksum"
+}
+
 fofamap_uninstall() {
-  local target_root="${EXISTING_ROOT:-$ROOT}" bin_dir="$HOME/.local/bin" marker magic recorded checksum linked owned=no actual
+  local target_root="${EXISTING_ROOT:-$ROOT}" bin_dir="$HOME/.local/bin" marker magic recorded checksum linked owned=no command_name
   [ -f "$target_root/fofamap.py" ] && [ -f "$target_root/pyproject.toml" ] || { echo 'Cannot verify installation directory.' >&2; return 1; }
   target_root="$(cd -- "$target_root" && pwd -P)"
   printf '\nUninstall / 卸载: %s\n' "$target_root"
@@ -113,11 +140,8 @@ fofamap_uninstall() {
     [ "$linked" != "$target_root/.venv/bin/fofamap" ] || owned=yes
   elif [ "$recorded" = "$target_root" ]; then
     if [ ! -e "$bin_dir/fofamap" ]; then owned=yes
-    elif [ -f "$bin_dir/fofamap" ] && [ "${#checksum}" -eq 64 ]; then
-      actual=''
-      if command -v shasum >/dev/null 2>&1; then actual="$(shasum -a 256 "$bin_dir/fofamap" | awk '{print $1}')"
-      elif command -v sha256sum >/dev/null 2>&1; then actual="$(sha256sum "$bin_dir/fofamap" | awk '{print $1}')"; fi
-      [ "$actual" != "$checksum" ] || owned=yes
+    elif fofamap_launcher_matches "$bin_dir/fofamap" "$checksum"; then
+      owned=yes
     fi
   fi
   if [ "$owned" = yes ]; then
@@ -134,16 +158,24 @@ fofamap_uninstall() {
   if [ -L "$target_root/.venv" ]; then
     echo 'Kept externally linked .venv; remove that link manually if no longer needed.'
   elif [ -d "$target_root/.venv" ]; then
-    if [ -f "$target_root/.venv/pyvenv.cfg" ] || [ -f "$target_root/.fofamap-install" ]; then
+    if fofamap_managed_environment "$target_root"; then
+      for command_name in fofamap-mcp fofamap-api fofamap-scheduler; do
+        [ -L "$bin_dir/$command_name" ] || continue
+        linked="$(readlink "$bin_dir/$command_name")" || continue
+        case "$linked" in /*) ;; *) linked="$bin_dir/$linked" ;; esac
+        [ "${linked##*/}" = "$command_name" ] || continue
+        [ "$(cd -P -- "${linked%/*}" 2>/dev/null && pwd -P)" = "$target_root/.venv/bin" ] || continue
+        rm -f -- "$bin_dir/$command_name"
+      done
       rm -rf -- "$target_root/.venv"
-    else echo 'Kept unrecognized .venv directory.'; fi
+      rm -f -- "$target_root/.fofamap-install"
+    else echo 'Kept .venv because its installation marker or launcher could not be verified.'; fi
   fi
   if [ ! -L "$target_root/.fofamap-tools" ] && [ -f "$target_root/.fofamap-tools/.fofamap-managed" ]; then
     rm -rf -- "$target_root/.fofamap-tools"
   elif [ -e "$target_root/.fofamap-tools" ]; then
     echo 'Kept unmarked or externally linked tools directory.'
   fi
-  rm -f -- "$target_root/.fofamap-install"
   echo 'Uninstalled. Source, settings, keys, results, reports and backups are preserved.'
   echo '卸载完成，源码、账号配置、密钥、查询结果、报告及备份均保留。重新运行安装脚本即可安装。'
   echo 'Reopen your terminal to refresh PATH / 重新打开终端使 PATH 生效。'
