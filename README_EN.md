@@ -1,16 +1,4 @@
-<h1 align="center">FofaMap 2.0.3</h1>
-
-<p align="center">
-  <strong>Evidence-driven AI asset discovery and security analysis</strong>
-</p>
-
-<p align="center">
-  <a href="README.md">简体中文</a> &nbsp;·&nbsp; <strong>English</strong>
-</p>
-
-<p align="center">
-  <img src="https://cdn.jsdelivr.net/gh/asaotomo/FofaMap@v2.0.3/docs/assets/readme/2.0.3/brand/poster.png" width="100%" alt="FofaMap 2.0.3 · From asset discovery to reviewable reports">
-</p>
+<h1 align="center">FofaMap 2.0.3<br>AI Asset Discovery &amp; Security Analysis</h1>
 
 <p align="center">
   <a href="https://github.com/asaotomo/FofaMap/releases/latest"><img src="https://cdn.jsdelivr.net/gh/asaotomo/FofaMap@v2.0.3/docs/assets/readme/brand/badge-version.svg" alt="Version 2.0.3"></a>
@@ -28,7 +16,17 @@
   <a href="docs/releases/v2.0.3.md">2.0.3 release notes</a>
 </p>
 
-**Turn a request or a query into authorized asset discovery, organized evidence and a report your team can review.**
+<p align="center">
+  <strong>Turn a request or a query into authorized asset discovery, organized evidence and a report your team can review.</strong>
+</p>
+
+<p align="center">
+  <a href="README.md">简体中文</a> &nbsp;·&nbsp; <strong>English</strong>
+</p>
+
+<p align="center">
+  <img src="https://cdn.jsdelivr.net/gh/asaotomo/FofaMap@v2.0.3/docs/assets/readme/2.0.3/brand/poster.png" width="100%" alt="FofaMap 2.0.3 · From asset discovery to reviewable reports">
+</p>
 
 FofaMap brings FOFA search, host profiles, statistics, AI task planning and asset reporting into one workflow. Start with the terminal wizard, then use MCP from your existing AI assistant or connect CLI, REST API and schedules to your systems.
 
