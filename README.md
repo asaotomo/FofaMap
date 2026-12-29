@@ -1,3 +1,9 @@
+<h1 align="center">FofaMap 2.0.3</h1>
+
+<p align="center">
+  <strong>证据驱动的 AI 资产测绘与安全研判</strong>
+</p>
+
 <p align="center">
   <strong>简体中文</strong> &nbsp;·&nbsp; <a href="README_EN.md">English</a>
 </p>
@@ -20,8 +26,6 @@
   <a href="docs/USER_GUIDE.md">完整手册</a> &nbsp;·&nbsp;
   <a href="docs/releases/v2.0.3.md">2.0.3 发布说明</a>
 </p>
-
-# FofaMap
 
 **用一句话或一条查询，完成授权资产发现、证据整理与报告交付。**
 

@@ -1,3 +1,9 @@
+<h1 align="center">FofaMap 2.0.3</h1>
+
+<p align="center">
+  <strong>Evidence-driven AI asset discovery and security analysis</strong>
+</p>
+
 <p align="center">
   <a href="README.md">简体中文</a> &nbsp;·&nbsp; <strong>English</strong>
 </p>
@@ -20,8 +26,6 @@
   <a href="docs/USER_GUIDE_EN.md">Full guide</a> &nbsp;·&nbsp;
   <a href="docs/releases/v2.0.3.md">2.0.3 release notes</a>
 </p>
-
-# FofaMap
 
 **Turn a request or a query into authorized asset discovery, organized evidence and a report your team can review.**
 
