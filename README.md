@@ -21,6 +21,7 @@
 
 <p align="center">
   <a href="#install"><strong>快速开始</strong></a> &nbsp;·&nbsp;
+  <a href="#organization-map">组织与资产图谱</a> &nbsp;·&nbsp;
   <a href="#agent-install">让 Agent 帮你安装</a> &nbsp;·&nbsp;
   <a href="#reports">报告与截图</a> &nbsp;·&nbsp;
   <a href="docs/USER_GUIDE.md">完整手册</a> &nbsp;·&nbsp;
@@ -34,12 +35,35 @@ FofaMap 将 FOFA 查询、主机画像、分布统计、AI 任务规划和资产
 | 你想完成的事 | FofaMap 如何帮忙 |
 | --- | --- |
 | 找到范围内的资产 | 明确表达式查询、批量查询、图标哈希反查，按页数和总条数控制采集 |
+| 看清组织与资产关系 | 组织全景与资产图谱联动，沿主体、域名、主机定位表内记录，复核关联依据 |
 | 读懂资产与变化 | 主机画像、按维度统计、周期任务与历史快照 |
 | 把自然语言变成任务 | AI 规划工具与字段，保留范围、预算、公开资料来源和执行记录 |
 | 交付可复核成果 | Markdown / HTML 报告、组织关系图谱，以及 XLSX / CSV / JSONL 明细 |
 | 在自己的 Agent 中使用 | 37 个 MCP 工具、配套 Skill，多宿主安装与连接自检 |
 
 **先看成果，无需安装：** 下载[中文示例报告](examples/reports/security-review.html)和[英文示例报告](examples/reports/security-review.en.html)，放在同一文件夹并用浏览器打开。示例采用虚构数据，支持离线筛选、图谱和语言切换。
+
+<a id="organization-map"></a>
+
+## 2.0.3 核心更新 · 组织与资产关系图谱
+
+**从一张资产表，看到组织全景，再追到具体记录。** 多主体盘点时，先看各组织与域名的分组，再沿节点查看主机和服务，便于梳理台账、复核关联依据，也更容易向团队讲清楚结果。
+
+- **组织全景**：将报告已有的主体、域名和表内记录放在同一张画布中，区分已关联、待人工复核、未匹配与关联依据不足。
+- **资产关系图谱**：切换到域名、主机或记录视角，展开分支，在节点详情中查看对应数据，并用“查看原表”回到记录。
+- **适合大图阅读**：支持全屏、搜索定位、连续缩放和拖动平移；待归类记录单独保留，每条记录只计一次。HTML 报告可离线打开，MCP / Skill 生成的报告也使用同一套图谱。
+
+![组织全景：真实功能界面，使用虚构演示数据](https://cdn.jsdelivr.net/gh/asaotomo/FofaMap@8bb77886a386788b7c565e8a0a3935c12d2ebe4a/docs/assets/readme/2.0.3/zh/organization-map.png)
+
+*组织全景：先看主体与域名分组，再定位需要复核的节点。*
+
+![资产图谱与节点详情：真实功能界面，使用虚构演示数据](https://cdn.jsdelivr.net/gh/asaotomo/FofaMap@8bb77886a386788b7c565e8a0a3935c12d2ebe4a/docs/assets/readme/2.0.3/zh/organization-detail.png)
+
+*展开分支，查看主机、服务与对应记录。以上为程序实际交互截图；机构、域名、IP 和关系均为虚构演示数据，不包含真实用户资产。*
+
+下载[离线示例报告](examples/reports/security-review.html#relationships)，在浏览器中打开“关系图谱”，即可体验组织全景、资产视角与节点明细，无需 FOFA 账号或模型。
+
+**如何读图：** 连线和组织名 / 域名匹配表示本报告中的分组依据，不能单独证明控股关系、资产所有权或漏洞。颜色保留文字标签；共享线索、冲突和缺少依据的记录仍需人工复核。
 
 <a id="install"></a>
 <a id="windows-install"></a>

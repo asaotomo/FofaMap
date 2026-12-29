@@ -21,6 +21,7 @@
 
 <p align="center">
   <a href="#install"><strong>Quick start</strong></a> &nbsp;·&nbsp;
+  <a href="#organization-map">Organization &amp; asset map</a> &nbsp;·&nbsp;
   <a href="#agent-install">Install with your Agent</a> &nbsp;·&nbsp;
   <a href="#reports">Reports and screenshots</a> &nbsp;·&nbsp;
   <a href="docs/USER_GUIDE_EN.md">Full guide</a> &nbsp;·&nbsp;
@@ -34,12 +35,35 @@ FofaMap brings FOFA search, host profiles, statistics, AI task planning and asse
 | Your goal | How FofaMap helps |
 | --- | --- |
 | Find assets within scope | Explicit queries, batch search and favicon hashes, with page and record limits |
+| See organization and asset relationships | Explore entity, domain and host groups, inspect their grouping basis and return to source rows |
 | Understand assets and changes | Host profiles, distribution statistics, scheduled tasks and historical snapshots |
 | Start with natural language | AI tool and field selection, with scope, budgets, public sources and execution records |
 | Deliver reviewable results | Markdown / HTML reports, relationship maps and XLSX / CSV / JSONL records |
 | Work in your own Agent | 37 MCP tools, a companion Skill, host installers and connection checks |
 
 **Preview before installing:** download the [English sample report](examples/reports/security-review.en.html) and [Chinese edition](examples/reports/security-review.html) into the same folder, then open either in a browser. These synthetic examples support offline filtering, maps and language switching.
+
+<a id="organization-map"></a>
+
+## A core 2.0.3 update · Organization & asset map
+
+**Start with the organization overview, then follow the graph to individual records.** For inventories spanning several entities, review organization and domain groups first, then inspect hosts and services. This helps reconcile inventories, review the grouping basis and explain findings to your team.
+
+- **Organization overview** puts the report's entities, domains and asset rows on one canvas, with explicit labels for linked records, review needed, no match and insufficient evidence.
+- **Asset graph** offers domain, host and row views. Expand a branch, inspect its node details and use **View table** to return to the matching records.
+- **Readable at scale**: full screen, search, continuous zoom and pan. Unassigned records stay separate, and each row is counted once. The HTML works offline; reports generated through MCP / Skill use the same graph.
+
+![Organization overview in the running application, with fictional demo data](https://cdn.jsdelivr.net/gh/asaotomo/FofaMap@8bb77886a386788b7c565e8a0a3935c12d2ebe4a/docs/assets/readme/2.0.3/zh/organization-map.png)
+
+*Organization overview: review entity and domain groups, then locate a node for inspection.*
+
+![Asset graph and node details in the running application, with fictional demo data](https://cdn.jsdelivr.net/gh/asaotomo/FofaMap@8bb77886a386788b7c565e8a0a3935c12d2ebe4a/docs/assets/readme/2.0.3/zh/organization-detail.png)
+
+*Expand branches to inspect hosts, services and matching rows. These screenshots show the actual Chinese application interface. All organizations, domains, IP addresses and relationships shown here are fictional; no real user assets are included.*
+
+Download the [offline sample report](examples/reports/security-review.en.html#relationships), open it locally in a browser and select **Relationships** to try the overview, asset views and node details. No FOFA account or model is required.
+
+**Reading the graph:** links and exact organization / domain matches explain groups within this report. They do not establish corporate control, asset ownership or vulnerabilities. Colors retain text labels; shared evidence, conflicts and missing information still need human review.
 
 <a id="install"></a>
 <a id="windows-install"></a>
