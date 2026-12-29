@@ -1,5 +1,15 @@
 # Windows installation and troubleshooting
 
+**Double-click `start.bat` to get started.** Extract the entire ZIP into a writable local Windows folder. Stay online through the six setup steps. The wizard opens automatically. Press Esc to skip account setup for now. Use the same file next time. This keeps your PATH and any other registered version intact.
+
+Run `.\start.bat --version` in PowerShell to check this folder's version. If downloading stops, check connectivity, retry and see `results/install/`. If the existing environment cannot be verified, extract to a new folder and keep the old one. Windows 11 ARM uses x64 Python 3.10–3.13. If necessary, the installer prepares its own x64 Python 3.12.
+
+Press Esc to skip the account step and open the menu. This screenshot shows Windows Terminal on Windows 11 ARM.
+
+![FofaMap 2.0.3 in an English session on Windows 11](https://cdn.jsdelivr.net/gh/asaotomo/FofaMap@v2.0.3/docs/assets/readme/2.0.3/windows-en.png)
+
+## Optional installation manager
+
 Choose Chinese / English as the first installer step. The account guide and future sessions use this language. Change it later under Settings → Interface language; no YAML editing is required. Automation accepts `-Language en` (Windows) or `--language en` (macOS/Linux).
 
 The installer supports install, repair and uninstall: first use offers Install; existing installations offer Repair or Uninstall; `0` cancels. Repair reinstalls dependencies and restores the command. Offline uninstall needs no Python and retains source, settings, keys, results, reports, databases and backups. Automation: `install.bat -Action install|repair|uninstall` (Windows) or `bash install.sh --action install|repair|uninstall` (macOS/Linux); the pipe denotes alternatives and is not part of the command. See [installation management](../README_EN.md#install-repair-and-uninstall).
@@ -23,7 +33,7 @@ Use `fofamap --update` for later stable GitHub releases: it downloads source, ba
 
 Run these commands in **PowerShell**, including a PowerShell tab in Windows Terminal. Do not enter them at Python’s `>>>` prompt. Use **64-bit Python**. The macOS task images in this guide are not Windows installation screenshots.
 
-**Step 1: install and verify Python.** Download Python from the [official Windows download page](https://www.python.org/downloads/windows/). Skip the download if Python 3.10 or later is already installed.
+**Step 1: install and verify Python.** Download Python from the [official Windows download page](https://www.python.org/downloads/windows/). Skip the download if Python 3.10–3.13 is already installed.
 
 - With the new **Python install manager**, reopen PowerShell after installing the manager, then use `py install 3.13` below to install an available maintained Python 3.13 runtime. This subcommand belongs to the new manager; the traditional Python Launcher does not have an `install` command.
 - With a traditional `.exe` installer, choose the 64-bit package and keep `pip` and the Python Launcher selected. Select `Add python.exe to PATH` if offered. Reopen PowerShell after installation, then check the version.
@@ -32,13 +42,13 @@ Run these commands in **PowerShell**, including a PowerShell tab in Windows Term
 # New Python install manager only; skip if a suitable runtime already exists
 py install 3.13
 
-# Must report Python 3.10 or later
+# Must report Python 3.10–3.13
 py -3 --version
 ```
 
-If `py` is unavailable but `python --version` reports 3.10+, replace `py -3` with `python` when creating the environment below. Subsequent commands use the Python inside this project’s `.venv`, so multiple system installations do not affect them. Official references: [Windows installation](https://docs.python.org/3/using/windows.html), [venv environments](https://docs.python.org/3/library/venv.html).
+If `py` is unavailable but `python --version` reports 3.10–3.13, replace `py -3` with `python` when creating the environment below. Subsequent commands use the Python inside this project’s `.venv`, so multiple system installations do not affect them. Official references: [Windows installation](https://docs.python.org/3/using/windows.html), [venv environments](https://docs.python.org/3/library/venv.html).
 
-**Step 2: extract the source and enter the project directory.** Fully extract the 2.0.2 source ZIP, for example to `C:\Tools\FofaMap`. Do not run from a ZIP preview or mistake an outer download directory for the project root. Open the folder containing `pyproject.toml` and `fofamap.py`, type `powershell` in File Explorer’s address bar, and press Enter. Alternatively, use an existing PowerShell window:
+**Step 2: extract the source and enter the project directory.** Fully extract the 2.0.3 source ZIP, for example to `C:\Tools\FofaMap`. Do not run from a ZIP preview or mistake an outer download directory for the project root. Open the folder containing `pyproject.toml` and `fofamap.py`, type `powershell` in File Explorer’s address bar, and press Enter. Alternatively, use an existing PowerShell window:
 
 ```powershell
 # Replace this with your actual extracted directory; keep quotes around spaces
@@ -57,7 +67,7 @@ py -3 -m venv .venv
 .\.venv\Scripts\fofamap.exe --version
 ```
 
-Continue after `FofaMap, version 2.0.2` appears. `Successfully installed` indicates dependency installation succeeded; resolve earlier errors before running business commands. Installing the already published 2.0.1 source still produces 2.0.1.
+Continue after `FofaMap, version 2.0.3` appears. `Successfully installed` indicates dependency installation succeeded; resolve earlier errors before running business commands. Check the version in your extracted source directory.
 
 **Step 4: configure FOFA.** In the same directory, start initialization, select the interface language, and enter your FOFA account and API key when prompted. Plain searches need no model key. Verify FOFA first, then configure a model if required.
 

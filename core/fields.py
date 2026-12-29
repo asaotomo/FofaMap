@@ -69,15 +69,41 @@ STATS_FIELDS = {
     "asn",
     "org",
     "asset_type",
-    "fid",
+    "fidv2",
     "icp",
 }
+
+# FOFA's /api/v1/search/stats returns the country bucket under the plural key
+# ``countries`` while the request dimension (and every other known bucket key) is
+# singular. Keep one canonical field name for labels, prompts and aggregates.
+STATS_AGG_ALIASES = {"countries": "country"}
+
+
+def canonical_stats_field(field: str) -> str:
+    """Map a FOFA statistics aggregation key to its canonical field name."""
+    text = str(field or "").strip().lower()
+    return STATS_AGG_ALIASES.get(text, text)
+
+
+def normalize_stats_aggs(data: Any) -> Any:
+    """Rename FOFA aggregate keys to canonical stats field names without losing rows."""
+    if not isinstance(data, dict) or not isinstance(data.get("aggs"), dict):
+        return data
+    aggs: dict[str, Any] = {}
+    for field, rows in data["aggs"].items():
+        canonical = canonical_stats_field(field)
+        if canonical in aggs and isinstance(aggs[canonical], list) and isinstance(rows, list) and len(rows) > len(aggs[canonical]):
+            aggs[canonical] = rows
+        elif canonical not in aggs:
+            aggs[canonical] = rows
+    return {**data, "aggs": aggs}
+
 
 DEFAULT_SEARCH_FIELDS = "host,protocol,ip,port,title,domain,country"
 CORE_RETURN_FIELDS = ("host", "protocol", "ip", "port", "title")
 # Local-only columns. Never send these to /search/all — FOFA may echo them back empty,
 # which previously made later pages look "already probed".
-LOCAL_RESULT_FIELDS = {"alive_status", "evidence"}
+LOCAL_RESULT_FIELDS = {"alive_status", "alive_checked_at", "alive_error", "evidence"}
 TIER_MAX_FIELDS = {
     None: 8,
     "personal": 8,
@@ -108,6 +134,14 @@ class FieldDecision:
 def fofa_request_fields(fields: list[str] | None) -> list[str]:
     """Drop local display columns before calling FOFA /search/all."""
     return [field for field in (fields or []) if field and field not in LOCAL_RESULT_FIELDS]
+
+
+def with_index_status(fields: list[str], *, smart: bool, tier: str | None) -> list[str]:
+    """Reserve the passive HTTP status column when a local filter needs it."""
+    if "status_code" in fields:
+        return fields
+    limit = TIER_MAX_FIELDS.get(tier, TIER_MAX_FIELDS[None])
+    return [*(fields[:limit - 1] if smart else fields), "status_code"]
 
 
 def search_page_size(size: int, fields: list[str]) -> int:

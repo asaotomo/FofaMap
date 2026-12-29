@@ -11,9 +11,10 @@ import re
 import secrets
 import subprocess
 import sys
+import tempfile
 import time
 from collections.abc import AsyncIterator
-from contextlib import nullcontext
+from contextlib import aclosing, nullcontext
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -23,13 +24,17 @@ import yaml
 from rich.live import Live
 from rich.text import Text
 
-from config import config_write_path, load_config, settings
+from config import load_config, settings
+from core.advisories import advisory_only_request
 from core.client import FofaClient
+from core.evidence import GRADES, UNGRADED
 from core.exporter import StreamingXlsxWorkbook, export_pages, records_to_pages
-from core.fields import field_catalog
+from core.field_selection import AISelection, SelectionPolicy
+from core.fields import field_catalog, with_index_status
+from core.liveness import LivenessRun, liveness_intent
 from core.models import AssetRecord, FofaError, SearchPage, SearchRequest
-from core.research import build_search_context
-from core.showcase import SHOWCASE_PROMPTS, showcase_for
+from core.public_data import public_account, public_agent_run
+from core.showcase import SHOWCASE_PROMPTS, SHOWCASE_PROMPTS_EN
 from core.version import VERSION
 from utils.cli_ui import (
     build_agent_progress,
@@ -37,9 +42,10 @@ from utils.cli_ui import (
     console,
     print_banner,
     render_account,
+    render_account_setup,
     render_agent,
-    render_deep_search,
     render_error,
+    render_field_catalog,
     render_host,
     render_nuclei_results,
     render_query_overview,
@@ -48,27 +54,35 @@ from utils.cli_ui import (
     render_scan_approval,
     render_search_page,
     render_search_summary,
+    render_selection_plan,
     render_stats,
     section,
 )
-from utils.helpers import FastChecker, IconHashCalculator, asset_probe_target, insert_alive_status_field
+from utils.helpers import IconHashCalculator, insert_alive_status_field
 from utils.i18n import language, set_language, t
 from utils.logger import logger
+from utils.menus import READ_ONLY, Navigation
+from utils.stdio import configure_windows_stdio
 
+configure_windows_stdio()
 set_language(settings.system.language)
 
 click.rich_click.TEXT_MARKUP = "rich"
-click.rich_click.OPTIONS_PANEL_TITLE = "选项"
-click.rich_click.ARGUMENTS_PANEL_TITLE = "参数"
-click.rich_click.COMMANDS_PANEL_TITLE = "命令"
-click.rich_click.ERRORS_PANEL_TITLE = "错误"
-click.rich_click.ABORTED_TEXT = "已中止。"
+click.rich_click.OPTIONS_PANEL_TITLE = t("选项", "Options")
+click.rich_click.ARGUMENTS_PANEL_TITLE = t("参数", "Arguments")
+click.rich_click.COMMANDS_PANEL_TITLE = t("命令", "Commands")
+click.rich_click.ERRORS_PANEL_TITLE = t("错误", "Error")
+click.rich_click.ABORTED_TEXT = t("已中止。", "Aborted.")
+click.rich_click.DEFAULT_STRING = t(r"\[默认值：{}]", r"\[default: {}]")
 _OPTION_GROUPS = [
     {
-        "name": "🤖 智能体集成",
+        "name": t("🤖 智能体集成", "🤖 Agent integrations"),
         "options": [
             "--agent",
             "--scope",
+            "--export-skill",
+            "--import-skill",
+            "--check-stale",
             "--list",
             "--uninstall",
             "--dry-run",
@@ -78,7 +92,7 @@ _OPTION_GROUPS = [
         ],
     },
     {
-        "name": "🔮 查询与分析",
+        "name": t("🔮 查询与分析", "🔮 Search and analysis"),
         "options": [
             "--ai-query",
             "--query",
@@ -91,10 +105,12 @@ _OPTION_GROUPS = [
         ],
     },
     {
-        "name": "⚙️ 范围、字段与过滤",
+        "name": t("⚙️ 范围、字段与过滤", "⚙️ Scope, fields and filters"),
         "options": [
             "--query-fields",
             "--smart-fields",
+            "--ai-fields",
+            "--field-intent",
             "--pages",
             "--size",
             "--max-records",
@@ -107,7 +123,7 @@ _OPTION_GROUPS = [
         ],
     },
     {
-        "name": "💾 显示与导出",
+        "name": t("💾 显示与导出", "💾 Display and export"),
         "options": [
             "--outfile",
             "--outdir",
@@ -119,7 +135,7 @@ _OPTION_GROUPS = [
         ],
     },
     {
-        "name": "🛡️ 扫描、报告与兼容",
+        "name": t("🛡️ 扫描、报告与兼容", "🛡️ Scans, reports and compatibility"),
         "options": [
             "--nuclei",
             "--nuclei-id",
@@ -127,6 +143,7 @@ _OPTION_GROUPS = [
             "--scan-max-targets",
             "--report",
             "--report-file",
+            "--report-lang",
             "--batch",
             "--update",
             "--update-nuclei",
@@ -138,32 +155,56 @@ click.rich_click.OPTION_GROUPS = {"fofamap.py": _OPTION_GROUPS, "fofamap": _OPTI
 
 
 _SUPPORT_LABELS = {
-    "native": "原生",
-    "compatibility": "兼容层",
-    "tools-only": "仅工具",
-    "compatible-bundle": "兼容包",
-    "claude-compatible-plugin": "Claude 兼容插件",
-    "native-plugin": "原生插件",
+    "native": ("原生", "Native"),
+    "compatibility": ("兼容层", "Compatibility layer"),
+    "tools-only": ("仅工具", "Tools only"),
+    "tools-resources": ("工具与资源", "Tools and resources"),
+    "compatible-bundle": ("兼容包", "Compatible bundle"),
+    "claude-compatible-plugin": ("Claude 兼容插件", "Claude-compatible plugin"),
+    "native-plugin": ("原生插件", "Native plugin"),
+    "extension-required": ("需桥接扩展", "Bridge extension required"),
+    "manual-import": ("手动导入", "Manual import"),
+    "portable": ("便携 Skill", "Portable Skill"),
 }
-_SCOPE_LABELS = {"user": "用户级", "project": "项目级"}
 
 
 def _support_label(value: str) -> str:
-    return _SUPPORT_LABELS.get(value, value)
+    return t(*_SUPPORT_LABELS[value]) if value in _SUPPORT_LABELS else value
+
+
+def _integration_change(value: str) -> str:
+    """Translate only the managed action verb. Keep commands, paths and identifiers intact."""
+    action, separator, detail = value.partition(" ")
+    if not separator or language() == "en":
+        return value
+    labels = {
+        "backup": "备份", "unchanged": "无变化", "write": "写入", "absent": "不存在",
+        "remove": "移除", "replace": "替换", "install": "安装", "run": "运行",
+    }
+    return labels.get(action, action) + separator + detail
 
 
 def _fields(value: str | None) -> list[str]:
     return [item.strip() for item in (value or settings.search.fields).split(",") if item.strip()]
 
 
+def _deepseek_planner_profile():
+    """Return the planner profile only when it uses the official DeepSeek API."""
+    planner = settings.routing.planner or settings.routing.default
+    profile = settings.providers.get(planner) if planner else None
+    if profile is None:
+        return None
+    from utils.model_setup import deepseek_search_supported
+
+    return profile if deepseek_search_supported(planner, str(profile.base_url or "")) else None
+
+
 def _deep_search_enabled(options: dict[str, Any]) -> bool:
-    if not options.get("ai_query"):
+    profile = _deepseek_planner_profile() if options.get("ai_query") else None
+    if profile is None:
         return False
     override = options.get("deepseek_search")
-    if override is not None:
-        return bool(override)
-    provider = settings.providers.get("deepseek")
-    return bool(provider and provider.search_enabled)
+    return bool(profile.search_enabled if override is None else override)
 
 
 def _run_switch_flags(options: dict[str, Any]) -> dict[str, bool]:
@@ -171,7 +212,7 @@ def _run_switch_flags(options: dict[str, Any]) -> dict[str, bool]:
 
     requested = user_authorized_scan(str(options.get("ai_query") or ""))
     return {
-        "ai": bool(options.get("ai_query")),
+        "ai": bool(options.get("ai_query")) and not options.get("_planning_only", False),
         "check_alive": bool(options.get("check_alive")),
         "deep_search": _deep_search_enabled(options),
         "smart_fields": _use_smart_fields(options),
@@ -183,7 +224,7 @@ def _run_switch_flags(options: dict[str, Any]) -> dict[str, bool]:
 
 
 def _use_smart_fields(options: dict[str, Any]) -> bool:
-    if options.get("smart_fields") is True:
+    if options.get("ai_fields") or options.get("smart_fields") is True:
         return True
     if options.get("smart_fields") is False:
         return False
@@ -210,134 +251,64 @@ def _has_task(options: dict[str, Any]) -> bool:
     )
 
 
+def _query_uses_ai_planning(options: dict[str, Any]) -> bool:
+    """Only explicit AI flags send -q through model tool planning; plain -q stays manual."""
+    return bool(options.get("ai_fields") or options.get("ai_query"))
+
+
 AGENT_PROMPT_EXAMPLES: tuple[str, ...] = SHOWCASE_PROMPTS
-AGENT_PROMPT_EXAMPLES_EN: tuple[str, ...] = (
-    "Find Hikvision cameras in Guangzhou and count the ports",
-    "Count Redis ports in Hefei",
-    "Profile the host 203.0.113.10",
-)
+AGENT_PROMPT_EXAMPLES_EN: tuple[str, ...] = SHOWCASE_PROMPTS_EN
+_PROMPT_DECKS: dict[tuple[str, tuple[str, ...]], dict[str, object]] = {}
 
 
-def _random_prompt_example(examples: tuple[str, ...] = AGENT_PROMPT_EXAMPLES) -> str:
+def _random_prompt_example(examples: tuple[str, ...] | None = None) -> str:
+    """Show a random official example, covering the whole pool before repeating.
+
+    Successive prompts in one session never show the same text twice in a row.
+    The deck is reshuffled after every full cycle, so repeated visits to the
+    request form keep rotating across the verified capability scenarios.
+    """
     import random
 
     if language() == "en":
-        return f"For example: {random.choice(AGENT_PROMPT_EXAMPLES_EN)}"
-    return f"例如：{random.choice(examples)}"
+        pool, prefix, language_code = AGENT_PROMPT_EXAMPLES_EN, "For example: ", "en"
+    else:
+        pool, prefix, language_code = (AGENT_PROMPT_EXAMPLES if examples is None else examples), "例如：", "zh"
+    options = tuple(dict.fromkeys(pool))
+    if not options:
+        return ""
+    key = (language_code, options)
+    state = _PROMPT_DECKS.get(key)
+    remaining = list(state.get("remaining", [])) if state else []
+    last = state.get("last") if state else None
+    if not remaining:
+        remaining = list(options)
+        random.shuffle(remaining)
+        if len(remaining) > 1 and remaining[0] == last:
+            remaining[0], remaining[-1] = remaining[-1], remaining[0]
+        state = {"remaining": remaining, "last": last}
+        _PROMPT_DECKS[key] = state
+    choice = remaining.pop(0)
+    state["remaining"] = remaining
+    state["last"] = choice
+    return f"{prefix}{choice}"
 
 
-def _wizard(options: dict[str, Any]) -> dict[str, Any] | None:
-    """Restore the 2.0 arrow-key wizard while keeping the current safety settings."""
-    from questionary import Choice, Separator, Style
+def _wizard(options: dict[str, Any], navigation: Navigation | None = None) -> dict[str, Any] | None:
+    """Collect a task without carrying draft answers into a later visit."""
+    from questionary import Choice, Style
 
     from utils import prompts as questionary
 
     hint_style = Style([("instruction", "fg:#8b93a7 italic nobold")])
-
-    section(
-        t("FofaMap 智能向导", "FofaMap wizard"),
-        t("方向键选择，回车确认  ·  Esc / Ctrl+C 返回上一级", "Arrow keys to move, Enter to confirm  ·  Esc / Ctrl+C: back"),
-    )
-    while True:
-        mode = questionary.select(
-            t("请选择要执行的操作：", "Choose an action:"),
-            choices=[
-                Separator(t("── 资产查询 ──", "── Asset discovery ──")),
-                Choice(t("1. AI 任务助手      自然语言查询、分析、报告", "1. AI task assistant     Ask, analyze and report"), "agent"),
-                Choice(t("2. 资产搜索         输入 FOFA 查询语法", "2. Asset search          Enter FOFA query syntax"), "search"),
-                Choice(
-                    t("3. 主机详情         查看 IP / 域名及开放服务", "3. Host details          Inspect a host and its services"), "host"
-                ),
-                Choice(t("4. 分布统计         按端口、地区等汇总", "4. Distribution          Aggregate ports, regions and more"), "stats"),
-                Choice(t("5. 更多查询方式     批量查询 / 网站图标反查", "5. More search methods   Batch queries / favicon search"), "more"),
-                Separator(t("── 任务与工具 ──", "── Tasks and tools ──")),
-                Choice(
-                    t("6. 计划任务         创建、运行记录和报告", "6. Scheduled tasks       Create tasks, history and reports"), "schedule"
-                ),
-                Choice(
-                    t("7. 查询参考         应用指纹 / 返回字段", "7. Query reference       App fingerprints / return fields"), "reference"
-                ),
-                Choice(
-                    t("8. 设置与维护       账号 / 模型 / 偏好 / 更新", "8. Settings              Account / models / preferences / updates"),
-                    "settings",
-                ),
-                Choice(t("0. 退出", "0. Exit"), "exit"),
-            ],
-            qmark="›",
-            pointer="❯",
-            show_back=False,
-        ).ask()
-        if mode not in {"more", "reference", "settings"}:
-            break
-        groups = {
-            "more": (
-                t("更多查询方式", "More search methods"),
-                [
-                    Choice(t("批量查询       从 TXT 文件读取查询语句", "Batch queries       Read queries from a TXT file"), "batch"),
-                    Choice(t("网站图标反查   根据 favicon 查找相似资产", "Favicon search      Find assets sharing an icon"), "icon"),
-                ],
-            ),
-            "reference": (
-                t("查询参考", "Query reference"),
-                [
-                    Choice(t("应用指纹规则库   选取官方 app= 规则", "App fingerprints    Choose an official app= rule"), "rules"),
-                    Choice(
-                        t("返回字段说明     查询字段、用途与会员权限", "Return fields       Field meanings and membership limits"), "fields"
-                    ),
-                ],
-            ),
-            "settings": (
-                t("设置与维护", "Settings and maintenance"),
-                [
-                    Separator(t("── 账号与模型 ──", "── Account and models ──")),
-                    Choice(t("FOFA 账号与密钥   修改邮箱 / API Key", "FOFA credentials    Edit email / API key"), "credentials"),
-                    Choice(
-                        t("AI 模型配置       DeepSeek 推荐 / 切换提供商", "AI model setup      DeepSeek recommended / providers"),
-                        "provider",
-                    ),
-                    Choice(t("账号状态          会员、权限与可用额度", "Account status      Membership, permissions and quota"), "account"),
-                    Choice(
-                        t("模型状态          已保存的接口与实时模型列表", "Model status        Saved endpoints and live catalogs"), "models"
-                    ),
-                    Separator(t("── 偏好与维护 ──", "── Preferences and maintenance ──")),
-                    Choice(t("界面语言 / Language    中文 / English", "Interface language      English / 中文"), "language"),
-                    Choice(
-                        t("返回字段          智能选择 / 固定字段", "Returned fields     Smart / fixed fields"), "field_preferences"
-                    ),
-                    Choice(
-                        t("使用偏好          存活检测、查询与导出", "Preferences         Alive checks, search and exports"), "preferences"
-                    ),
-                    Choice(t("配置引导          重新设置账号与模型", "Setup guide         Configure account and models"), "setup"),
-                    Choice(
-                        t("高级初始化        语言、账号和全部默认选项", "Advanced setup      Language, credentials and defaults"), "init"
-                    ),
-                    Choice(
-                        t("检查 FofaMap 更新 从 GitHub 安装正式新版", "Update FofaMap      Install the latest stable release"), "update_app"
-                    ),
-                    Choice(
-                        t("Nuclei 组件       检查安装 / 更新引擎与模板", "Nuclei component    Install/update engine and templates"),
-                        "update_nuclei",
-                    ),
-                ],
-            ),
-        }
-        title, choices = groups[mode]
-        section(title)
-        selected = questionary.select(t("请选择：", "Choose:"), choices=choices, qmark="›", pointer="❯").ask()
-        if selected is None:
-            continue
-        mode = selected
-        break
-    if not mode or mode == "exit":
+    mode = (navigation or Navigation()).choose(settings, console.width)
+    if mode is None:
         console.print(f"[dim]{t('已退出。', 'Exited.')}[/]")
         return None
     if mode == "schedule":
         options.update(cmd="schedule", schedule_action="menu")
         return options
-    if mode in {"setup", "update_app", "update_nuclei"}:
-        options["cmd"] = mode
-        return options
-    if mode in {"account", "fields", "init", "models", "credentials", "provider", "preferences", "language", "field_preferences"}:
+    if mode in READ_ONLY or mode in _SETTINGS_ACTIONS:
         options["cmd"] = mode
         return options
     options["_wizard_choice_made"] = True
@@ -378,8 +349,9 @@ def _wizard(options: dict[str, Any]) -> dict[str, Any] | None:
             ),
             "search": (
                 "query",
-                t("请输入 FOFA 查询语法：", "FOFA query:"),
-                t('例如：app="nginx" && country="CN"', 'For example: app="nginx" && country="CN"'),
+                t("请输入 FOFA 查询语句：", "Enter a FOFA query:"),
+                t('例如：app="nginx" && country="CN"；需要 AI 理解自然语言时请使用 AI 任务助手或选择 AI 选列',
+                  'For example: app="nginx" && country="CN"; use the AI assistant or choose AI selection for natural language'),
             ),
             "host": ("host_query", t("请输入 IP 或域名：", "IP or domain:"), t("例如：8.8.8.8", "For example: 8.8.8.8")),
             "stats": ("count_query", t("请输入统计查询语法：", "Statistics query:"), t('例如：app="redis"', 'For example: app="redis"')),
@@ -402,41 +374,65 @@ def _wizard(options: dict[str, Any]) -> dict[str, Any] | None:
             return None
         options[key] = value.strip()
     if mode in {"search", "agent", "icon", "batch"}:
-        pages_text = questionary.text(
-            t("最大查询页数：", "Maximum pages:"),
-            default=str(settings.search.end_page),
-            validate=lambda text: text.isdigit() and int(text) > 0,
-        ).ask()
-        if not pages_text:
-            return None
-        options["pages"] = int(pages_text)
+        planner = settings.routing.planner or settings.routing.default
+        has_model = bool(planner and planner in settings.providers)
+        choices = [
+            Choice(t("智能选择（按账号等级和任务自动挑选，无需模型）", "Smart selection (membership + task, no model needed)"), "smart")
+        ]
+        if has_model:
+            choices.append(Choice(
+                t("AI 选择（按需求和账号等级选择字段与页数）", "AI selection (fields and pages by request and membership)"), "ai"
+            ))
+        choices.extend([
+            Choice(t("使用默认固定字段", "Use configured fixed fields"), "default"),
+            Choice(t("手动指定本次字段", "Choose fields for this query"), "manual"),
+        ])
         field_mode = questionary.select(
             t("本次返回字段：", "Fields for this query:"),
-            choices=[
-                Choice(
-                    t("智能选择（按账号等级和任务自动挑选，无需模型）", "Smart selection (membership + task; no model needed)"), "smart"
-                ),
-                Choice(t("使用默认固定字段", "Use configured fixed fields"), "default"),
-                Choice(t("手动指定本次字段", "Choose fields for this query"), "manual"),
-            ],
+            choices=choices,
             default="smart" if _use_smart_fields(options) else "default",
             qmark="›", pointer="❯",
         ).ask()
         if field_mode is None:
             return None
-        options["smart_fields"] = field_mode == "smart"
+        options["smart_fields"] = field_mode in {"smart", "ai"}
+        options["ai_fields"] = field_mode == "ai"
+        if field_mode == "ai" and mode != "agent":
+            description = questionary.text(
+                t("对字段和页数有什么要求？", "What columns and how many rows do you need?"),
+                instruction=t("例如：按城市整理前 150 条（可留空，将发给模型）",
+                              "For example: first 150 rows by city (optional, sent to the model)"),
+                style=hint_style,
+            ).ask()
+            if description is None:
+                return None
+            options["field_intent"] = description.strip()
         if field_mode == "manual":
             fields_value = questionary.text(t("返回字段：", "Returned fields:"), default=settings.search.fields).ask()
             if not fields_value:
                 return None
             options["query_fields"] = fields_value
         advanced = questionary.confirm(
-            t("是否调整历史数据和导出选项？", "Adjust historical data and export options?"),
+            t(
+                "是否调整本次页数、历史数据和导出选项？",
+                "Adjust this run's page limit, historical data and export options?",
+            ),
             default=False,
         ).ask()
         if advanced is None:
             return None
         if advanced:
+            pages_text = questionary.text(
+                t(
+                    "本次最多查询页数（AI 也只在该上限内选页）：",
+                    "Maximum pages for this run (also caps AI selection):",
+                ),
+                default=str(settings.search.end_page),
+                validate=lambda text: text.isdecimal() and len(text) <= 5 and 1 <= int(text) <= 10_000,
+            ).ask()
+            if not pages_text:
+                return None
+            options["pages"] = int(pages_text)
             full_value = questionary.confirm(t("查询 FOFA 历史数据？", "Include FOFA historical data?"), default=settings.search.full).ask()
             if full_value is None:
                 return None
@@ -452,11 +448,37 @@ def _wizard(options: dict[str, Any]) -> dict[str, Any] | None:
                 if not export_format:
                     return None
                 options["export_format"] = export_format
+        deepseek_profile = _deepseek_planner_profile() if mode == "agent" and has_model else None
+        if deepseek_profile is not None:
+            search_default = bool(deepseek_profile.search_enabled)
+            search_choice = questionary.confirm(
+                t(
+                    "本次允许 DeepSeek 联网搜索？（公告检索可能额外计费）",
+                    "Allow DeepSeek Search? Advisory lookups may cost extra.",
+                ),
+                default=search_default,
+            ).ask()
+            if search_choice is None:
+                return None
+            options["deepseek_search"] = bool(search_choice)
     if mode == "stats":
         stats_fields = questionary.text(t("统计维度：", "Statistic dimensions:"), default="country,port,org").ask()
         if not stats_fields:
             return None
         options["query_fields"] = stats_fields
+    if mode in {"agent", "search", "host", "icon", "batch"} and options.get("check_alive") and not options.get("_explicit_check_alive"):
+        # A saved preference can otherwise cause unexpected network traffic on a later task.
+        if mode == "agent" and liveness_intent(options["ai_query"]) is False:
+            options["check_alive"] = False
+        else:
+            alive = questionary.confirm(
+                t("偏好已开启存活检测。本次也允许通过 HTTP/TCP 主动连接目标吗？",
+                  "Liveness checks are on in preferences. Allow direct HTTP/TCP connections to targets this time?"),
+                default=True,
+            ).ask()
+            if alive is None:
+                return None
+            options["check_alive"] = alive
     if mode in {"search", "icon", "batch"}:
         nuclei = questionary.confirm(t("是否同步开启 Nuclei 漏洞扫描？", "Also prepare a Nuclei scan?"), default=False).ask()
         if nuclei is None:
@@ -477,7 +499,8 @@ def _local_yaml_security_notice() -> str:
 
 _SECRET_FIELD_NAMES = {"api_key", "key", "token", "secret", "password"}
 _SETTINGS_ACTIONS = {
-    "init", "credentials", "provider", "preferences", "setup", "language", "field_preferences", "update_app", "update_nuclei"
+    "init", "credentials", "provider", "query_defaults", "export_defaults", "check_defaults",
+    "setup", "language", "field_preferences", "update_app", "update_nuclei",
 }
 
 
@@ -492,11 +515,21 @@ def _contains_secret(value: Any) -> bool:
 def _save_setup_config(path: Path, data: dict[str, Any], *, allow_secrets: bool = False) -> None:
     """Persist setup data, requiring explicit opt-in before writing credentials."""
     if _contains_secret(data) and not allow_secrets:
-        raise ValueError("配置文件不得包含密钥；请使用环境变量、系统钥匙串或容器密钥")
+        raise ValueError(t("配置文件不得包含密钥。请使用环境变量、系统钥匙串或容器密钥。",
+                           "Do not store keys in this file. Use environment variables, the system keychain or container secrets."))
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(yaml.safe_dump(data, allow_unicode=True, sort_keys=False), encoding="utf-8")
-    if os.name != "nt":
-        path.chmod(0o600)
+    fd, temporary = tempfile.mkstemp(prefix=".fofamap-settings-", dir=path.parent)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as stream:
+            yaml.safe_dump(data, stream, allow_unicode=True, sort_keys=False)
+        # Validate the prospective document before changing a working configuration.
+        try:
+            load_config(temporary)
+        except (ValueError, TypeError, AttributeError, yaml.YAMLError):
+            raise click.ClickException(t("配置校验失败，未替换原文件。", "Invalid configuration. Original file kept.")) from None
+        os.replace(temporary, path)
+    finally:
+        Path(temporary).unlink(missing_ok=True)
 
 
 def _store_keyring(service: str, username: str, secret: str) -> bool:
@@ -515,98 +548,19 @@ def _keyring_unavailable_reason() -> str:
     try:
         import keyring
     except ModuleNotFoundError:
-        return (
-            f"当前 Python 未安装 keyring：{sys.executable}。可运行 `"
-            f"{sys.executable} -m pip install keyring`，或使用项目 `.venv/bin/python`。"
+        return t(
+            f"当前 Python 未安装 keyring。可运行 `{sys.executable} -m pip install keyring`，或使用项目虚拟环境。",
+            f"Keyring is missing. Run `{sys.executable} -m pip install keyring` or use the project's virtual environment.",
         )
     except Exception as exc:
-        return f"无法加载系统钥匙串：{type(exc).__name__}: {exc}"
+        return t("无法加载系统钥匙串", "Cannot load the system keychain") + f" ({type(exc).__name__})"
     try:
         backend = keyring.get_keyring()
         backend_name = f"{backend.__class__.__module__}.{backend.__class__.__name__}"
-        return f"钥匙串后端 {backend_name} 未能保存密钥；请检查系统钥匙串权限或解锁状态。"
+        return t(f"钥匙串后端 {backend_name} 未能保存密钥。请检查系统钥匙串权限或解锁状态。",
+                 f"{backend_name} could not save the key. Check permissions and make sure the keychain is unlocked.")
     except Exception as exc:
-        return f"无法初始化钥匙串后端：{type(exc).__name__}: {exc}"
-
-
-def _model_choice_label(item: dict[str, Any]) -> str:
-    parts = [str(item.get("id") or "")]
-    if item.get("context_window"):
-        parts.append(f"上下文 {item['context_window']}")
-    if item.get("max_output_tokens"):
-        parts.append(f"最大输出 {item['max_output_tokens']}")
-    if item.get("effort"):
-        parts.append("思考 " + "/".join(str(level) for level in item["effort"]))
-    elif item.get("thinking"):
-        parts.append("可开关思考")
-    if item.get("vision"):
-        parts.append("多模态")
-    return " · ".join(parts)
-
-
-def _discover_models_for_setup(
-    protocol: str,
-    base_url: str,
-    api_key_env: str,
-    api_key: str,
-    credential_kind: str,
-) -> list[dict[str, Any]]:
-    from config import ProviderProfile
-    from providers.http import HttpModelProvider
-
-    async def _load() -> list[dict[str, Any]]:
-        profile = ProviderProfile(
-            protocol=protocol,
-            base_url=base_url,
-            api_key_env=api_key_env,
-            credential_kind=credential_kind if credential_kind in {"api_key", "none"} else "api_key",
-            runtime_api_key=api_key,
-        )
-        provider = HttpModelProvider("setup", profile, execution_mode="interactive")
-        try:
-            return await provider.discover_catalog()
-        finally:
-            await provider.aclose()
-
-    try:
-        return asyncio.run(_load())
-    except Exception as exc:
-        console.print(f"[yellow]暂时无法获取模型列表：{exc}。可以继续手填模型 ID。[/]")
-        return []
-
-
-def _ask_thinking_mode(questionary: Any, selected: dict[str, Any]) -> str | None:
-    """Return disabled, a published effort, or an empty string when the model has no thinking control.
-
-    None means the user cancelled the prompt.
-    """
-    from questionary import Choice
-
-    levels = [str(level).strip() for level in selected.get("effort") or [] if str(level).strip()]
-    if levels:
-        required = bool(selected.get("thinking_required"))
-        message = (
-            t("该模型始终开启思考，请选择强度。", "This model always reasons. Choose its effort.")
-            if required else t("思考模式。关闭后直接作答；其余档位按接口公布的强度思考。",
-                               "Thinking mode. Off answers directly; other levels use the effort published by the API.")
-        )
-        return questionary.select(
-            message,
-            choices=[*([Choice(t("关闭", "Off"), "disabled")] if not required else []), *[Choice(level, level) for level in levels]],
-            default=levels[0] if required else "disabled",
-        ).ask()
-    if selected.get("thinking"):
-        enabled = questionary.confirm(
-            t(
-                "开启思考模式？关闭后模型直接作答，不输出思考过程。",
-                "Enable thinking mode? Off answers directly and does not emit a reasoning trace.",
-            ),
-            default=False,
-        ).ask()
-        if enabled is None:
-            return None
-        return "enabled" if enabled else "disabled"
-    return ""
+        return t("无法初始化钥匙串后端", "Cannot initialize the keychain backend") + f" ({type(exc).__name__})"
 
 
 def _ask_interface_language(questionary: Any) -> str | None:
@@ -620,11 +574,18 @@ def _ask_interface_language(questionary: Any) -> str | None:
     ).ask()
     if selected is None:
         return None
-    return set_language(selected)
+    return selected
 
 
 def _interactive_init() -> int:
-    """安全初始化向导：优先系统钥匙串，明确确认后才写入 YAML。"""
+    """Preview the selected language inside setup only until the form is saved."""
+    try:
+        return _initialization_form()
+    finally:
+        set_language(settings.system.language)
+
+
+def _initialization_form() -> int:
     from questionary import Choice
 
     from utils import prompts as questionary
@@ -632,6 +593,7 @@ def _interactive_init() -> int:
     interface_language = _ask_interface_language(questionary)
     if interface_language is None:
         return 130
+    set_language(interface_language)
     section(
         t("FofaMap 安全初始化向导", "FofaMap setup"),
         t("优先系统钥匙串，可确认写入本地 YAML", "Prefer the system keychain; write local YAML only after confirmation"),
@@ -643,181 +605,57 @@ def _interactive_init() -> int:
     if email is None:
         return 130
     key = questionary.password(
-        t("FOFA API 密钥（优先保存到系统钥匙串）：", "FOFA API key (saved to the system keychain when possible):")
+        t("FOFA API 密钥（留空沿用现有凭据）：", "FOFA API key (blank keeps existing credentials):")
     ).ask()
     if key is None:
         return 130
+    target, previous = _editable_document()
     provider_name = questionary.select(
-        t("选择 AI 提供商（普通命令行查询不需要 AI）：", "AI provider (a plain FOFA query does not need one):"),
-        choices=[
-            Choice(t("DeepSeek（推荐）", "DeepSeek (Recommended)"), "deepseek"),
-            Choice("ChatGPT / OpenAI", "openai"),
-            Choice("Claude / Anthropic", "anthropic"),
-            Choice("Grok / xAI", "xai"),
-            Choice("Gemini", "gemini"),
-            Choice("Kimi / Moonshot", "kimi"),
-            Choice("MiniMax", "minimax"),
-            Choice("小米 MiMo", "mimo"),
-            Choice("硅基流动 SiliconFlow", "siliconflow"),
-            Choice("智谱", "zhipu"),
-            Choice(t("Ollama 本地模型", "Ollama local model"), "ollama"),
-            Choice(t("LM Studio 本地模型", "LM Studio local model"), "lmstudio"),
-            Choice(t("自定义 OpenAI 兼容接口", "Custom OpenAI-compatible API"), "custom"),
-            Choice(t("暂不配置 AI", "Skip AI for now"), ""),
-        ],
+        t("选择 AI 提供商", "AI provider"),
+        choices=[*_provider_choices(), Choice(t("跳过，保留已有 AI 设置", "Skip and preserve AI settings"), "")],
     ).ask()
     if provider_name is None:
         return 130
-    from providers.registry import MODEL_PRESETS
-
-    presets = {
-        name: (
-            spec["protocol"],
-            spec["base_url"],
-            (spec.get("models") or [""])[0],
-            spec.get("api_key_env") or "",
-            "none" if spec["protocol"] in {"ollama_native"} or name in {"ollama", "lmstudio"} else "api_key",
-        )
-        for name, spec in MODEL_PRESETS.items()
-    }
-    presets["custom"] = ("openai_chat", "https://api.example.com/v1", "", "CUSTOM_MODEL_API_KEY", "api_key")
-    providers: dict[str, Any] = {}
-    routing: dict[str, Any] = {
-        "default": "",
-        "planner": "",
-        "query_repair": "",
-        "reflector": "",
-        "summarizer": "",
-        "allow_cross_provider_fallback": False,
-        "fallbacks": [],
-    }
+    providers = previous.setdefault("providers", {})
     provider_key = ""
     provider_key_env = ""
     if provider_name:
-        protocol, default_url, default_model, provider_key_env, credential_kind = presets[provider_name]
-        if provider_name == "custom":
-            protocol = questionary.select(
-                t("接口协议：", "API protocol:"),
-                choices=["openai_chat", "openai_responses", "anthropic_messages", "ollama_native"],
-                default=protocol,
-            ).ask()
-            if protocol is None:
-                return 130
-        base_url = questionary.text(t("接口地址：", "API address:"), default=default_url).ask()
-        if base_url is None:
+        if os.getenv("FOFAMAP_PROVIDERS_JSON"):
+            console.print(t("FOFAMAP_PROVIDERS_JSON 正在覆盖模型配置。", "FOFAMAP_PROVIDERS_JSON overrides saved models."))
             return 130
-        if credential_kind != "none":
-            provider_key = (
-                questionary.password(
-                    t(
-                        f"{provider_name} API 密钥（优先保存到系统钥匙串，可留空）：",
-                        f"{provider_name} API key (keychain first, may be left empty):",
-                    )
-                ).ask()
-                or ""
-            )
-        fetch_models = questionary.confirm(
-            t("从接口获取可用模型，再选择模型和能力？", "Fetch models from the API, then choose a model and its capabilities?"),
-            default=True,
-        ).ask()
-        if fetch_models is None:
-            return 130
-        catalog: list[dict[str, Any]] = []
-        if fetch_models:
-            catalog = _discover_models_for_setup(protocol, base_url, provider_key_env, provider_key, credential_kind)
-        selected: dict[str, Any] = {}
-        max_output_tokens = 32768
-        if catalog:
-            picked = questionary.select(
-                t("选择模型（名称和参数来自接口）：", "Choose a model (names and limits come from the API):"),
-                choices=[Choice(_model_choice_label(item), item["id"]) for item in catalog],
-                default=default_model if any(item["id"] == default_model for item in catalog) else catalog[0]["id"],
-            ).ask()
-            if picked is None:
-                return 130
-            model = picked
-            selected = next(item for item in catalog if item["id"] == model)
-            if isinstance(selected.get("max_output_tokens"), int) and selected["max_output_tokens"] > 0:
-                max_output_tokens = min(int(selected["max_output_tokens"]), 524288)
-        else:
-            model = questionary.text(
-                t("模型 ID（可填任意未来模型）：", "Model ID (any current or future model):"),
-                default=default_model,
-            ).ask()
-            if model is None:
-                return 130
-        from providers.registry import preset_model_traits
+        from utils.model_setup import configure_model
 
-        selected = {**preset_model_traits(model), **selected}
-        reasoning_effort = _ask_thinking_mode(questionary, selected)
-        if reasoning_effort is None:
+        draft = configure_model(questionary, provider_name, providers.get(provider_name))
+        if draft is None:
             return 130
-        if not reasoning_effort:
-            reasoning_effort = None
-        vision_enabled = False
-        if selected.get("vision"):
-            vision_choice = questionary.confirm(
-                t(
-                    "该模型支持多模态输入。是否开启？开启后发送图标或截图时会附带图像，资产查询仍只提交文本。关闭后只发送文本。",
-                    "This model accepts images. Icons and screenshots are sent as images; "
-                    "asset queries stay text-only. Off sends text only.",
-                ),
-                default=False,
-            ).ask()
-            if vision_choice is None:
-                return 130
-            vision_enabled = bool(vision_choice)
-        search_enabled = False
-        if provider_name == "deepseek":
-            search_choice = questionary.confirm(
-                t(
-                    "开启 DeepSeek Search？关闭后只使用对话模型，不调用网页检索。之后可在向导的「修改模型」里改。",
-                    "Enable DeepSeek Search? Off uses the chat model only. Change it later from Change models in the wizard.",
-                ),
-                default=False,
-            ).ask()
-            if search_choice is None:
-                return 130
-            search_enabled = bool(search_choice)
-        providers[provider_name] = {
-            "protocol": protocol,
-            "base_url": base_url,
-            "model": model,
-            "api_key_env": provider_key_env,
-            "credential_kind": credential_kind,
-            "structured_output_mode": "prompt" if provider_name == "deepseek" else "auto",
-            "search_enabled": search_enabled,
-            "reasoning_effort": reasoning_effort,
-            "vision_enabled": vision_enabled,
-            "max_output_tokens": max_output_tokens,
-            "timeout": 120,
-        }
-        routing.update(
-            {
-                "default": provider_name,
-                "planner": provider_name,
-                "query_repair": provider_name,
-                "reflector": provider_name,
-                "summarizer": provider_name,
-            }
-        )
+        profile, provider_key = draft
+        providers[provider_name] = profile
+        provider_key_env = profile.get("api_key_env", "")
+        _activate_provider(previous, provider_name)
+    routing = previous.get("routing", {})
     fields = questionary.text(t("默认返回字段：", "Default returned fields:"), default=settings.search.fields).ask()
+    if fields is None:
+        return 130
     size_text = questionary.text(
         t("每页结果数：", "Rows per page:"),
         default=str(settings.search.size),
-        validate=lambda value: value.isdigit() and 1 <= int(value) <= 10_000,
+        validate=_int_between(1, 10_000),
     ).ask()
+    if size_text is None:
+        return 130
     pages_text = questionary.text(
-        t("默认查询页数：", "Default page count:"),
+        t("默认最多查询页数（任务中可临时调整）：", "Default page limit (adjustable per task):"),
         default=str(settings.search.end_page),
-        validate=lambda value: value.isdigit() and 1 <= int(value) <= 10_000,
+        validate=_int_between(1, 10_000),
     ).ask()
+    if pages_text is None:
+        return 130
     export_format = questionary.select(
         t("默认导出格式：", "Default export format:"),
         choices=["xlsx", "csv", "jsonl"],
-        default="xlsx",
+        default=settings.system.export_format,
     ).ask()
-    if fields is None or size_text is None or pages_text is None or export_format is None:
+    if export_format is None:
         return 130
     full = questionary.confirm(
         t("是否默认搜索全部历史数据？", "Search all historical data by default?"),
@@ -826,7 +664,7 @@ def _interactive_init() -> int:
     if full is None:
         return 130
     check_alive = questionary.confirm(
-        t("是否默认开启存活检测？", "Turn on alive checks by default?"),
+        t("默认开启存活检测并主动连接目标（HTTP/TCP）？", "Enable direct HTTP/TCP liveness checks by default?"),
         default=settings.fast_check.check_alive,
     ).ask()
     if check_alive is None:
@@ -836,14 +674,14 @@ def _interactive_init() -> int:
         timeout_text = questionary.text(
             t("存活检测超时（秒）：", "Alive-check timeout (seconds):"),
             default=str(settings.fast_check.timeout),
-            validate=lambda value: value.isdigit() and 1 <= int(value) <= 60,
+            validate=_int_between(1, 60),
         ).ask()
         if timeout_text is None:
             return 130
     concurrency_text = questionary.text(
         t("异步并发数：", "Async concurrency:"),
         default=str(settings.system.concurrency),
-        validate=lambda value: value.isdigit() and 1 <= int(value) <= 100,
+        validate=_int_between(1, 100),
     ).ask()
     if concurrency_text is None:
         return 130
@@ -886,13 +724,17 @@ def _interactive_init() -> int:
         "providers": providers,
         "routing": routing,
     }
-    target = config_write_path()
-    from providers.registry import apply_model_traits
-
-    for raw_profile in providers.values():
-        apply_model_traits(raw_profile)
+    for section_name in ("fofa", "search", "fast_check", "system"):
+        config_data[section_name] = {**previous.get(section_name, {}), **config_data[section_name]}
+    config_data = {**previous, **config_data}
     fofa_key_saved = _store_keyring("fofamap", email or "default", key or "")
-    provider_key_saved = _store_keyring("fofamap-provider", provider_key_env, provider_key)
+    provider_key_saved = not provider_key or bool(provider_key_env and _store_keyring("fofamap-provider", provider_key_env, provider_key))
+    if key:
+        for field in ("api_key", "key"):
+            config_data["fofa"].pop(field, None)
+    if provider_key:
+        for field in ("api_key", "key"):
+            providers[provider_name].pop(field, None)
     failed_fofa_key = bool(key and not fofa_key_saved)
     failed_provider_key = bool(provider_key and not provider_key_saved)
     secrets_in_yaml = False
@@ -902,67 +744,61 @@ def _interactive_init() -> int:
             labels.append("FOFA_API_KEY")
         if failed_provider_key:
             labels.append(provider_key_env)
-        secrets_in_yaml = bool(
-            questionary.confirm(
-                f"系统钥匙串不可用：{_keyring_unavailable_reason()}\n"
-                f"是否将 {', '.join(labels)} 写入本地配置 {target}？\n"
-                f"默认配置路径已加入 Git 忽略规则；{_local_yaml_security_notice()}；"
-                "自定义路径请自行确认忽略规则。文件中仍是明文密钥。",
-                default=True,
-            ).ask()
-        )
-        if secrets_in_yaml:
-            config_data["security"] = {"local_yaml_secrets_confirmed": True}
-            if failed_fofa_key:
-                config_data["fofa"]["api_key"] = key
-            if failed_provider_key and provider_name:
-                config_data["providers"][provider_name]["api_key"] = provider_key
-    _save_setup_config(target, config_data, allow_secrets=secrets_in_yaml)
-    console.print(f"[bold green]✓ {t('配置已写入：', 'Configuration written:')}[/][cyan]{target}[/]")
-    if secrets_in_yaml:
-        console.print(
-            "[bold yellow]⚠ 密钥已按你的确认写入本地 YAML。请勿提交或分享该文件；"
-            f"{_local_yaml_security_notice()}。若使用自定义配置路径，请确认它已被 Git 忽略。[/]"
-        )
-    else:
+        secrets_in_yaml = questionary.confirm(
+            t(f"系统钥匙串不可用。是否把 {', '.join(labels)} 明文保存到 {target}？",
+              f"Keychain unavailable. Save {', '.join(labels)} as plain text in {target}?"),
+            default=False,
+        ).ask()
+        if not secrets_in_yaml:
+            console.print(t("未写入配置文件。", "Configuration file was not saved."))
+            return 130
+        config_data.setdefault("security", {})["local_yaml_secrets_confirmed"] = True
         if failed_fofa_key:
-            console.print("[yellow]FOFA 密钥未保存；请在启动前设置 FOFA_API_KEY。[/]")
-        if failed_provider_key:
-            console.print(f"[yellow]AI 密钥未保存；请在启动前设置 {provider_key_env}。[/]")
-    console.print(f"[dim]{t('重新启动 FofaMap 后，新配置生效。', 'Restart FofaMap for the new configuration to take effect.')}[/]")
+            config_data["fofa"]["api_key"] = key
+        if failed_provider_key and provider_name:
+            config_data["providers"][provider_name]["api_key"] = provider_key
+    _apply_document(target, config_data)
+    if secrets_in_yaml:
+        console.print(t("配置文件含明文密钥，请勿提交或分享。", "Settings contain plain-text credentials. Keep the file private."),
+                      style="bold yellow")
     return 0
 
 
 def _int_between(low: int, high: int):
     def validate(value: str) -> bool:
-        return value.isdigit() and low <= int(value) <= high
+        return value.isdecimal() and len(value) <= len(str(high)) and low <= int(value) <= high
 
     return validate
 
 
 def _editable_document() -> tuple[Path, dict[str, Any]]:
-    """Return the writable settings file, seeding it from the example when needed."""
+    """Read the active settings. Examples are documentation, not user choices."""
     import config
 
-    path = config.configuration_problem or config_write_path()
-    if path.is_file():
+    source, path = config.config_paths()
+    if source != path:
+        from utils import prompts
+
+        console.print(str(source), "→", str(path), markup=False)
+        if not prompts.confirm(
+            t("将旧配置（可能含明文密钥）迁移至用户目录？", "Migrate legacy settings, including any keys, to your user folder?"),
+            default=False,
+        ).ask():
+            raise click.Abort()
+    if source.is_file():
         try:
-            load_config(path)
-            loaded = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+            load_config(source, environ={})
+            loaded = yaml.safe_load(source.read_text(encoding="utf-8")) or {}
             return path, loaded if isinstance(loaded, dict) else {}
         except (ValueError, TypeError, AttributeError, yaml.YAMLError):
             import shutil
 
-            backup = path.with_name(f"{path.name}.broken-{datetime.now():%Y%m%d%H%M%S}-{secrets.token_hex(3)}")
-            shutil.copy2(path, backup)
+            backup = source.with_name(f"{source.name}.broken-{datetime.now():%Y%m%d%H%M%S}-{secrets.token_hex(3)}")
+            shutil.copy2(source, backup)
             if os.name != "nt":
                 backup.chmod(0o600)
             console.print(t("损坏的配置已备份：", "Damaged configuration backed up: "), str(backup), markup=False)
             return path, {}
-    example = path.with_name("settings.example.yaml")
-    if example.is_file():
-        loaded = yaml.safe_load(example.read_text(encoding="utf-8")) or {}
-        return path, loaded if isinstance(loaded, dict) else {}
     return path, {}
 
 
@@ -983,31 +819,30 @@ def _apply_document(path: Path, data: dict[str, Any]) -> None:
         except OSError:
             console.print(t("[dim]界面语言已保存；安装器语言记录暂时无法更新。[/]",
                             "[dim]Interface language saved; the installer language record could not be updated.[/]"))
-    console.print(f"[bold green]✓ {t('配置已写入：', 'Configuration written:')}[/][cyan]{path}[/]")
-    console.print(f"[dim]{t('当前这次运行已使用新配置。', 'This run is already using the new configuration.')}[/]")
+    console.print(t("✓ 配置已保存并生效", "✓ Settings saved and applied"), str(path), style="green", markup=False)
 
 
-def _edit_credentials() -> int:
+def _edit_credentials(*, guided: bool = False) -> int:
     """Change the FOFA email and API key without repeating the full setup wizard."""
     from utils import prompts as questionary
 
-    section(t("修改 FOFA 账号", "FOFA account"), t("邮箱和 API 密钥", "Email and API key"))
     env_had_key = bool(os.environ.get("FOFA_API_KEY") or os.environ.get("FOFA_KEY"))
     current_email = settings.fofa.email or ""
-    console.print(
-        f"{t('当前邮箱：', 'Current email: ')}[cyan]{current_email or t('未填写', 'empty')}[/]  "
-        f"{t('密钥：', 'Key: ')}[cyan]{t('已配置', 'configured') if settings.fofa.api_key else t('未配置', 'not configured')}[/]"
-    )
+    configured = bool(settings.fofa.api_key)
+    render_account_setup(guided=guided, configured=configured, email=current_email)
     email = questionary.text(
-        t("FOFA 邮箱（当前接口可选，回车保持不变）：", "FOFA email (optional; Enter keeps the current value):"),
+        t("FOFA 邮箱（可选）", "FOFA email (optional)"),
         default=current_email,
+        erase_when_done=True,
     ).ask()
     if email is None:
-        console.print(f"[dim]{t('已取消，返回向导。', 'Cancelled. Back to the wizard.')}[/]")
         return 130
-    key = questionary.password(t("新的 FOFA API 密钥（留空则不修改）：", "New FOFA API key (leave empty to keep the current one):")).ask()
-    if key is None:
-        console.print(f"[dim]{t('已取消，返回向导。', 'Cancelled. Back to the wizard.')}[/]")
+    key = questionary.password(
+        t("FOFA API Key（留空保留原值）", "FOFA API key (leave blank to keep it)") if configured
+        else t("FOFA API Key（输入时隐藏）", "FOFA API key (hidden)"),
+        erase_when_done=True,
+    ).ask()
+    if key is None or (guided and not configured and not key.strip()):
         return 130
     email = email.strip()
     key = key.strip()
@@ -1030,8 +865,9 @@ def _edit_credentials() -> int:
         else:
             write_yaml = questionary.confirm(
                 f"{t('系统钥匙串不可用：', 'The system keychain is unavailable: ')}{_keyring_unavailable_reason()}\n"
-                f"{t('是否把 FOFA API 密钥写入本地配置', 'Write the FOFA API key into the local file ')}{path}？\n"
-                f"{_local_yaml_security_notice()}",
+                + t(f"是否把 FOFA API 密钥明文写入 {path}？", f"Save the FOFA API key as plain text in {path}?")
+                + "\n"
+                + _local_yaml_security_notice(),
                 default=True,
             ).ask()
             if write_yaml is None:
@@ -1058,23 +894,6 @@ def _edit_credentials() -> int:
     return 0
 
 
-def _provider_presets() -> dict[str, tuple[str, str, str, str, str]]:
-    from providers.registry import MODEL_PRESETS
-
-    presets = {
-        name: (
-            spec["protocol"],
-            spec["base_url"],
-            (spec.get("models") or [""])[0],
-            spec.get("api_key_env") or "",
-            "none" if spec["protocol"] in {"ollama_native"} or name in {"ollama", "lmstudio"} else "api_key",
-        )
-        for name, spec in MODEL_PRESETS.items()
-    }
-    presets["custom"] = ("openai_chat", "https://api.example.com/v1", "", "CUSTOM_MODEL_API_KEY", "api_key")
-    return presets
-
-
 def _provider_choices() -> list[Any]:
     from questionary import Choice
 
@@ -1086,34 +905,13 @@ def _provider_choices() -> list[Any]:
         Choice("Gemini", "gemini"),
         Choice("Kimi / Moonshot", "kimi"),
         Choice("MiniMax", "minimax"),
-        Choice("小米 MiMo", "mimo"),
-        Choice("硅基流动 SiliconFlow", "siliconflow"),
-        Choice("GLM / 智谱", "zhipu"),
+        Choice(t("小米 MiMo", "Xiaomi MiMo"), "mimo"),
+        Choice(t("硅基流动 SiliconFlow", "SiliconFlow"), "siliconflow"),
+        Choice(t("GLM / 智谱", "GLM / Zhipu"), "zhipu"),
         Choice(t("Ollama 本地模型", "Ollama local model"), "ollama"),
         Choice(t("LM Studio 本地模型", "LM Studio local model"), "lmstudio"),
         Choice(t("自定义 OpenAI 兼容接口", "Custom OpenAI-compatible API"), "custom"),
     ]
-
-
-def _ask_model_identity(questionary: Any, *, default_model: str, catalog: list[dict[str, Any]]) -> tuple[str, dict[str, Any]] | None:
-    from questionary import Choice
-
-    from providers.registry import preset_model_traits
-
-    if catalog:
-        picked = questionary.select(
-            t("选择模型（名称和参数来自接口）：", "Choose a model (names and limits come from the API):"),
-            choices=[Choice(_model_choice_label(item), item["id"]) for item in catalog],
-            default=default_model if any(item.get("id") == default_model for item in catalog) else catalog[0]["id"],
-        ).ask()
-        if picked is None:
-            return None
-        selected = next(item for item in catalog if item["id"] == picked)
-        return picked, {**preset_model_traits(picked), **selected}
-    model = questionary.text(t("模型 ID（可填任意未来模型）：", "Model ID (any current or future model):"), default=default_model).ask()
-    if model is None:
-        return None
-    return model, preset_model_traits(model)
 
 
 def _store_provider_key(questionary: Any, path: Path, raw: dict[str, Any], provider_name: str, provider_key: str) -> bool | None:
@@ -1130,15 +928,17 @@ def _store_provider_key(questionary: Any, path: Path, raw: dict[str, Any], provi
         return True
     write_yaml = questionary.confirm(
         f"{t('系统钥匙串不可用：', 'The system keychain is unavailable: ')}{_keyring_unavailable_reason()}\n"
-        f"{t('是否把模型密钥写入本地配置', 'Write the model key into the local file ')}{path}？\n"
-        f"{_local_yaml_security_notice()}",
-        default=True,
+        + t(f"是否把模型密钥明文写入 {path}？", f"Save the model key as plain text in {path}?")
+        + "\n"
+        + _local_yaml_security_notice(),
+        default=False,
     ).ask()
     if write_yaml is None:
         return None
     if not write_yaml:
         console.print(f"[yellow]{t('模型密钥未保存。', 'The model key was not saved.')} {provider_name}[/]")
         return False
+    raw.pop("key", None)
     raw["api_key"] = provider_key
     if key_env:
         os.environ[key_env] = provider_key
@@ -1146,285 +946,64 @@ def _store_provider_key(questionary: Any, path: Path, raw: dict[str, Any], provi
 
 
 def _activate_provider(data: dict[str, Any], provider_name: str) -> None:
-    """The model just saved is the one the next AI task should call."""
-    data["routing"] = {
-        "default": provider_name,
-        "planner": provider_name,
-        "query_repair": provider_name,
-        "reflector": provider_name,
-        "summarizer": provider_name,
-        "allow_cross_provider_fallback": False,
-        "fallbacks": [],
-    }
-
-
-def _revise_provider(questionary: Any, path: Path, data: dict[str, Any], provider_name: str) -> int:
-    providers = data.setdefault("providers", {})
-    raw = providers.get(provider_name)
-    if not isinstance(raw, dict):
-        console.print(f"[yellow]{t('这个模型的配置无法读取。', 'This model configuration cannot be read.')}[/]")
-        return 0
-    section(provider_name, raw.get("model") or t("未设置模型", "no model"))
-    change_model = questionary.confirm(t("更换模型 ID？", "Change the model ID?"), default=False).ask()
-    if change_model is None:
-        console.print(f"[dim]{t('已取消，返回向导。', 'Cancelled. Back to the wizard.')}[/]")
-        return 130
-    from providers.registry import apply_model_traits, preset_model_traits
-
-    selected: dict[str, Any] = preset_model_traits(str(raw.get("model") or ""))
-    model = str(raw.get("model") or "")
-    if change_model:
-        fetch_models = questionary.confirm(
-            t("从接口获取可用模型，再选择模型和能力？", "Fetch models from the API, then choose a model and its capabilities?"),
-            default=True,
-        ).ask()
-        if fetch_models is None:
-            console.print(f"[dim]{t('已取消，返回向导。', 'Cancelled. Back to the wizard.')}[/]")
-            return 130
-        catalog: list[dict[str, Any]] = []
-        if fetch_models:
-            catalog = _discover_models_for_setup(
-                str(raw.get("protocol") or "openai_chat"),
-                str(raw.get("base_url") or ""),
-                str(raw.get("api_key_env") or ""),
-                os.environ.get(str(raw.get("api_key_env") or ""), ""),
-                str(raw.get("credential_kind") or "api_key"),
-            )
-        identity = _ask_model_identity(questionary, default_model=model, catalog=catalog)
-        if identity is None:
-            console.print(f"[dim]{t('已取消，返回向导。', 'Cancelled. Back to the wizard.')}[/]")
-            return 130
-        model, selected = identity
-        if isinstance(selected.get("max_output_tokens"), int) and selected["max_output_tokens"] > 0:
-            raw["max_output_tokens"] = min(int(selected["max_output_tokens"]), 524288)
-    raw["model"] = model
-    raw["thinking_mode"] = selected.get("thinking_mode", "auto")
-    reasoning = _ask_thinking_mode(questionary, selected)
-    if reasoning is None:
-        console.print(f"[dim]{t('已取消，返回向导。', 'Cancelled. Back to the wizard.')}[/]")
-        return 130
-    if reasoning == "":
-        from questionary import Choice
-
-        current = str(raw.get("reasoning_effort") or "disabled")
-        reasoning = questionary.select(
-            t(
-                "思考模式。关闭后直接作答；其余档位按接口公布的强度思考。",
-                "Thinking mode. Off answers directly; other levels use the effort published by the API.",
-            ),
-            choices=[
-                Choice(t("关闭", "Off"), "disabled"),
-                Choice("low", "low"),
-                Choice("high", "high"),
-                Choice("max", "max"),
-            ],
-            default=current if current in {"disabled", "low", "high", "max"} else "disabled",
-        ).ask()
-        if reasoning is None:
-            console.print(f"[dim]{t('已取消，返回向导。', 'Cancelled. Back to the wizard.')}[/]")
-            return 130
-    raw["reasoning_effort"] = None if not reasoning else reasoning
-    apply_model_traits(raw)
-    if selected.get("vision"):
-        vision_choice = questionary.confirm(
-            t("该模型支持多模态输入。是否开启？关闭后只发送文本。", "This model accepts images. Off sends text only."),
-            default=bool(raw.get("vision_enabled")),
-        ).ask()
-        if vision_choice is None:
-            console.print(f"[dim]{t('已取消，返回向导。', 'Cancelled. Back to the wizard.')}[/]")
-            return 130
-        raw["vision_enabled"] = bool(vision_choice)
-    if provider_name == "deepseek":
-        search_choice = questionary.confirm(
-            t(
-                "开启 DeepSeek Search？关闭后只使用对话模型，不调用网页检索。",
-                "Enable DeepSeek Search? Off uses the chat model only and does not search the web.",
-            ),
-            default=bool(raw.get("search_enabled")),
-        ).ask()
-        if search_choice is None:
-            console.print(f"[dim]{t('已取消，返回向导。', 'Cancelled. Back to the wizard.')}[/]")
-            return 130
-        raw["search_enabled"] = bool(search_choice)
-    provider_key = questionary.password(
-        t("新的模型 API 密钥（留空则不修改）：", "New model API key (leave empty to keep the current one):")
-    ).ask()
-    if provider_key is None:
-        console.print(f"[dim]{t('已取消，返回向导。', 'Cancelled. Back to the wizard.')}[/]")
-        return 130
-    stored = _store_provider_key(questionary, path, raw, provider_name, provider_key.strip())
-    if stored is None:
-        console.print(f"[dim]{t('已取消，返回向导。', 'Cancelled. Back to the wizard.')}[/]")
-        return 130
-    if provider_key.strip() and stored:
-        key_env = str(raw.get("api_key_env") or "")
-        if key_env and os.environ.get(key_env):
-            notice = t(
-                f"本次运行已改用新的模型密钥。若启动脚本里也写了 {key_env}，下次启动请一起改。",
-                f"This run is using the new model key. If a startup script also sets {key_env}, update it too.",
-            )
-            console.print(f"[yellow]{notice}[/]")
-    if stored and provider_key.strip() and raw.get("api_key"):
-        data["security"] = {"local_yaml_secrets_confirmed": True}
-    _activate_provider(data, provider_name)
-    _apply_document(path, data)
-    console.print(f"[bold green]✓ {t('之后的 AI 任务使用：', 'Later AI tasks use: ')}[/][cyan]{provider_name}[/]")
-    return 0
-
-
-def _add_provider(questionary: Any, path: Path, data: dict[str, Any]) -> int:
-    from questionary import Choice
-
-    provider_name = questionary.select(
-        t("选择要添加的 AI 提供商：", "Choose an AI provider to add:"),
-        choices=_provider_choices(),
-    ).ask()
-    if not provider_name:
-        console.print(f"[dim]{t('已取消，返回向导。', 'Cancelled. Back to the wizard.')}[/]")
-        return 130
-    presets = _provider_presets()
-    protocol, default_url, default_model, provider_key_env, credential_kind = presets[provider_name]
-    if provider_name == "custom":
-        protocol = questionary.select(
-            t("接口协议：", "API protocol:"),
-            choices=["openai_chat", "openai_responses", "anthropic_messages", "ollama_native"],
-            default=protocol,
-        ).ask()
-        if protocol is None:
-            console.print(f"[dim]{t('已取消，返回向导。', 'Cancelled. Back to the wizard.')}[/]")
-            return 130
-    base_url = questionary.text(t("接口地址：", "API address:"), default=default_url).ask()
-    if base_url is None:
-        console.print(f"[dim]{t('已取消，返回向导。', 'Cancelled. Back to the wizard.')}[/]")
-        return 130
-    provider_key = ""
-    if credential_kind != "none":
-        entered = questionary.password(t(f"{provider_name} API 密钥（可留空）：", f"{provider_name} API key (may be left empty):")).ask()
-        if entered is None:
-            console.print(f"[dim]{t('已取消，返回向导。', 'Cancelled. Back to the wizard.')}[/]")
-            return 130
-        provider_key = entered.strip()
-    fetch_models = questionary.confirm(
-        t("从接口获取可用模型，再选择模型和能力？", "Fetch models from the API, then choose a model and its capabilities?"),
-        default=bool(provider_key) or credential_kind == "none",
-    ).ask()
-    if fetch_models is None:
-        console.print(f"[dim]{t('已取消，返回向导。', 'Cancelled. Back to the wizard.')}[/]")
-        return 130
-    catalog: list[dict[str, Any]] = []
-    if fetch_models:
-        catalog = _discover_models_for_setup(protocol, base_url, provider_key_env, provider_key, credential_kind)
-    identity = _ask_model_identity(questionary, default_model=default_model, catalog=catalog)
-    if identity is None:
-        console.print(f"[dim]{t('已取消，返回向导。', 'Cancelled. Back to the wizard.')}[/]")
-        return 130
-    model, selected = identity
-    reasoning = _ask_thinking_mode(questionary, selected)
-    if reasoning is None:
-        console.print(f"[dim]{t('已取消，返回向导。', 'Cancelled. Back to the wizard.')}[/]")
-        return 130
-    if reasoning == "":
-        reasoning = questionary.select(
-            t(
-                "思考模式。关闭后直接作答；其余档位按接口公布的强度思考。",
-                "Thinking mode. Off answers directly; other levels use the effort published by the API.",
-            ),
-            choices=[
-                Choice(t("关闭", "Off"), "disabled"),
-                Choice("low", "low"),
-                Choice("high", "high"),
-                Choice("max", "max"),
-            ],
-            default="disabled",
-        ).ask()
-        if reasoning is None:
-            console.print(f"[dim]{t('已取消，返回向导。', 'Cancelled. Back to the wizard.')}[/]")
-            return 130
-    search_enabled = False
-    if provider_name == "deepseek":
-        search_choice = questionary.confirm(
-            t(
-                "开启 DeepSeek Search？关闭后只使用对话模型，不调用网页检索。",
-                "Enable DeepSeek Search? Off uses the chat model only and does not search the web.",
-            ),
-            default=False,
-        ).ask()
-        if search_choice is None:
-            console.print(f"[dim]{t('已取消，返回向导。', 'Cancelled. Back to the wizard.')}[/]")
-            return 130
-        search_enabled = bool(search_choice)
-    raw: dict[str, Any] = {
-        "protocol": protocol,
-        "base_url": base_url,
-        "model": model,
-        "api_key_env": provider_key_env,
-        "credential_kind": credential_kind,
-        "structured_output_mode": "prompt" if provider_name == "deepseek" else "auto",
-        "search_enabled": search_enabled,
-        "reasoning_effort": None if not reasoning else reasoning,
-        "vision_enabled": False,
-        "max_output_tokens": 32768,
-        "timeout": 120,
-    }
-    from providers.registry import apply_model_traits
-
-    apply_model_traits(raw)
-    if isinstance(selected.get("max_output_tokens"), int) and selected["max_output_tokens"] > 0:
-        raw["max_output_tokens"] = min(int(selected["max_output_tokens"]), 524288)
-    stored = _store_provider_key(questionary, path, raw, provider_name, provider_key.strip())
-    if stored is None:
-        console.print(f"[dim]{t('已取消，返回向导。', 'Cancelled. Back to the wizard.')}[/]")
-        return 130
-    if stored and provider_key.strip() and raw.get("api_key"):
-        data["security"] = {"local_yaml_secrets_confirmed": True}
-    providers = data.setdefault("providers", {})
-    if not isinstance(providers, dict):
-        providers = {}
-        data["providers"] = providers
-    providers[provider_name] = raw
-    _activate_provider(data, provider_name)
-    _apply_document(path, data)
-    console.print(f"[bold green]✓ {t('之后的 AI 任务使用：', 'Later AI tasks use: ')}[/][cyan]{provider_name}[/]")
-    return 0
+    """Update roles following the default without erasing explicit overrides or fallback policy."""
+    routing = data.setdefault("routing", {})
+    old_default = routing.get("default")
+    for role in ("planner", "query_repair", "reflector", "summarizer"):
+        if routing.get(role) == old_default or (not old_default and not routing.get(role)):
+            routing[role] = provider_name
+    routing["default"] = provider_name
 
 
 def _edit_provider() -> int:
-    """Add or change a configured model, including thinking mode and DeepSeek Search."""
     from questionary import Choice
 
     from utils import prompts as questionary
+    from utils.model_setup import configure_model
 
-    section(t("修改模型", "Models"), t("模型、思考模式、DeepSeek Search", "Model, thinking mode, DeepSeek Search"))
+    section(t("AI 模型配置", "AI model setup"), t("选择服务后自动读取目录和参数", "Select a provider to load models and settings"))
+    if os.getenv("FOFAMAP_PROVIDERS_JSON"):
+        console.print(t("FOFAMAP_PROVIDERS_JSON 正在覆盖文件中的模型配置，请先取消该覆盖。",
+                        "FOFAMAP_PROVIDERS_JSON overrides saved models. Remove the override to edit them."), style="yellow")
+        return 130
     path, data = _editable_document()
-    from providers.registry import PRESETS_CHECKED_AT, sync_builtin_profiles
-
-    refreshed = sync_builtin_profiles(data)
-    if refreshed:
-        _apply_document(path, data)
-        console.print(t("官方默认配置已更新：", "Official defaults updated: "), ", ".join(refreshed), markup=False)
-    console.print(t("默认模型核验日期：", "Default models verified: "), PRESETS_CHECKED_AT, markup=False)
-    providers = data.get("providers") if isinstance(data.get("providers"), dict) else {}
+    providers = data.setdefault("providers", {})
+    active = (data.get("routing") or {}).get("default")
+    choices = {option.value: option.title for option in _provider_choices()}
+    for name in providers:
+        choices.setdefault(name, name)
     labels = []
-    for name, raw in sorted(providers.items(), key=lambda item: item[0] != "deepseek"):
-        if not isinstance(raw, dict):
-            continue
-        model = raw.get("model") or t("未设置模型", "no model")
-        search = t("检索开", "search on") if raw.get("search_enabled") else t("检索关", "search off")
-        effort = raw.get("reasoning_effort")
-        if effort in {"disabled", "none", "off"} or (not effort and name == "deepseek"):
-            effort = t("关闭", "off")
-        elif not effort:
-            effort = t("接口默认", "API default")
-        display_name = t("DeepSeek（推荐）", "DeepSeek (Recommended)") if name == "deepseek" else name
-        labels.append(Choice(f"{display_name} · {model} · {search} · {t('思考', 'thinking')} {effort}", name))
-    labels.append(Choice(t("添加模型", "Add a model"), "__add__"))
-    labels.append(Choice(t("返回", "Back"), ""))
-    picked = questionary.select(t("选择要修改的模型：", "Choose a model to edit:"), choices=labels).ask()
+    for name, label in choices.items():
+        current = providers.get(name, {})
+        model = current.get("model")
+        suffix = f" · {model}" if model else ""
+        if name == active:
+            suffix += t(" · 当前默认", " · Default")
+        labels.append(Choice(label + suffix, name))
+    picked = questionary.select(
+        t("选择提供商（保存后设为默认）", "Choose a provider to set as default"),
+        choices=labels, default=active if active in choices else "deepseek",
+    ).ask()
     if not picked:
-        return 0
-    if picked == "__add__":
-        return _add_provider(questionary, path, data)
-    return _revise_provider(questionary, path, data, picked)
+        return 130
+    draft = configure_model(questionary, picked, providers.get(picked))
+    if draft is None:
+        return 130
+    raw, key = draft
+    key_env = raw.get("api_key_env")
+    overridden = bool(key_env and os.getenv(key_env))
+    if not _store_provider_key(questionary, path, raw, picked, key):
+        return 130
+    if key and raw.get("api_key"):
+        data.setdefault("security", {})["local_yaml_secrets_confirmed"] = True
+    providers[picked] = raw
+    _activate_provider(data, picked)
+    _apply_document(path, data)
+    console.print(t("默认模型 ", "Default model ") + f"{picked} · {raw['model']}", markup=False)
+    if key and overridden:
+        console.print(t(f"下次启动时环境变量 {key_env} 仍优先，请同步更新。",
+                        f"{key_env} takes priority on restart. Update it too."), markup=False, style="yellow")
+    return 0
 
 
 def _edit_language() -> int:
@@ -1468,92 +1047,88 @@ def _edit_field_preferences() -> int:
     return 0
 
 
-def _edit_preferences() -> int:
-    """Change the settings used by ordinary searches: alive checks, pages, history, and export."""
-    from questionary import Choice
+def _edit_query_defaults() -> int:
+    from utils import prompts
 
-    from utils import prompts as questionary
-
-    section(
-        t("修改常用配置", "Common settings"),
-        t("存活检测、页数、历史数据和导出", "Alive checks, pages, historical data, and export"),
-    )
-    check_alive = questionary.confirm(
-        t("默认开启存活检测？", "Turn on alive checks by default?"),
-        default=settings.fast_check.check_alive,
+    pages = prompts.text(
+        t("默认最多查询页数：", "Default page limit:"), default=str(settings.search.end_page), validate=_int_between(1, 10_000)
     ).ask()
-    if check_alive is None:
-        console.print(f"[dim]{t('已取消，返回向导。', 'Cancelled. Back to the wizard.')}[/]")
+    if pages is None:
         return 130
-    scan_ai_dedupe = questionary.confirm(
-        t("默认开启 AI 扫描目标筛选与去重？", "Enable AI scan target selection by default?"),
-        default=settings.system.scan_ai_dedupe,
+    size = prompts.text(
+        t("每页结果数：", "Rows per page:"), default=str(settings.search.size), validate=_int_between(1, 10_000)
     ).ask()
-    if scan_ai_dedupe is None:
+    if size is None:
         return 130
-    timeout_text = str(settings.fast_check.timeout)
-    if check_alive:
-        timeout_text = questionary.text(
-            t("存活检测超时（秒）：", "Alive-check timeout (seconds):"),
-            default=str(settings.fast_check.timeout),
-            validate=_int_between(1, 60),
-        ).ask()
-        if timeout_text is None:
-            console.print(f"[dim]{t('已取消，返回向导。', 'Cancelled. Back to the wizard.')}[/]")
-            return 130
-    pages_text = questionary.text(
-        t("默认查询页数：", "Default page count:"),
-        default=str(settings.search.end_page),
-        validate=_int_between(1, 10_000),
+    full = prompts.confirm(
+        t("默认查询 FOFA 历史数据？", "Include FOFA historical data by default?"), default=settings.search.full
     ).ask()
-    size_text = questionary.text(
-        t("每页结果数：", "Rows per page:"),
-        default=str(settings.search.size),
-        validate=_int_between(1, 10_000),
-    ).ask()
-    full = questionary.confirm(
-        t("默认查询 FOFA 历史数据？", "Include FOFA historical data by default?"),
-        default=settings.search.full,
-    ).ask()
-    fields = questionary.text(t("默认返回字段：", "Default returned fields:"), default=settings.search.fields).ask()
-    export_format = questionary.select(
-        t("默认导出格式：", "Default export format:"),
-        choices=["xlsx", "csv", "jsonl"],
-        default=settings.system.export_format,
-    ).ask()
-    output_dir = questionary.text(t("默认导出目录：", "Default export directory:"), default=settings.system.output_dir).ask()
-    language = questionary.select(
-        t("界面语言：", "Interface language:"),
-        choices=[Choice("中文", "zh"), Choice("English", "en")],
-        default=settings.system.language if settings.system.language in {"zh", "en"} else "zh",
-    ).ask()
-    if None in {pages_text, size_text, full, fields, export_format, output_dir, language}:
-        console.print(f"[dim]{t('已取消，返回向导。', 'Cancelled. Back to the wizard.')}[/]")
+    if full is None:
         return 130
     path, data = _editable_document()
     search = data.setdefault("search", {})
-    if not isinstance(search, dict):
-        search = {}
-        data["search"] = search
-    search["fields"] = fields or settings.search.fields
-    search["size"] = int(size_text)
-    search["full"] = bool(full)
-    search["end_page"] = int(pages_text)
-    search["max_pages"] = max(int(pages_text), int(search.get("max_pages") or pages_text))
-    fast_check = data.setdefault("fast_check", {})
-    if not isinstance(fast_check, dict):
-        fast_check = {}
-        data["fast_check"] = fast_check
-    fast_check["check_alive"] = bool(check_alive)
-    fast_check["timeout"] = int(timeout_text)
+    search.update(end_page=int(pages), size=int(size), full=full, max_pages=max(int(pages), settings.search.max_pages))
+    _apply_document(path, data)
+    return 0
+
+
+def _edit_export_defaults() -> int:
+    from utils import prompts
+
+    fmt = prompts.select(
+        t("默认导出格式：", "Default export format:"), choices=["xlsx", "csv", "jsonl"], default=settings.system.export_format
+    ).ask()
+    if fmt is None:
+        return 130
+    folder = prompts.text(t("默认导出目录：", "Default export folder:"), default=settings.system.output_dir).ask()
+    if folder is None:
+        return 130
+    merge = settings.system.sheet_merge
+    if fmt == "xlsx":
+        merge = prompts.confirm(
+            t("批量导出时合并到一个 Excel 文件？", "Merge batch exports into one workbook?"), default=merge
+        ).ask()
+        if merge is None:
+            return 130
+    path, data = _editable_document()
     system = data.setdefault("system", {})
-    if not isinstance(system, dict):
-        system = {}
-        data["system"] = system
-    system["language"] = language
-    system["scan_ai_dedupe"] = bool(scan_ai_dedupe)
-    system["export_format"] = export_format
-    system["output_dir"] = output_dir or settings.system.output_dir
+    system.update(export_format=fmt, output_dir=folder.strip() or settings.system.output_dir)
+    if fmt == "xlsx":
+        system["sheet_merge"] = merge
+    _apply_document(path, data)
+    return 0
+
+
+def _edit_check_defaults() -> int:
+    from utils import prompts
+
+    alive = prompts.confirm(
+        t("默认开启存活检测并主动连接目标（HTTP/TCP）？", "Enable direct HTTP/TCP liveness checks by default?"),
+        default=settings.fast_check.check_alive,
+    ).ask()
+    if alive is None:
+        return 130
+    timeout = None
+    if alive:
+        timeout = prompts.text(
+            t("存活检测超时（秒）：", "Liveness timeout (seconds):"),
+            default=str(settings.fast_check.timeout),
+            validate=_int_between(1, 60),
+        ).ask()
+        if timeout is None:
+            return 130
+    dedupe = prompts.confirm(
+        t("默认开启 AI 扫描目标筛选与去重？", "Enable AI scan target selection by default?"),
+        default=settings.system.scan_ai_dedupe,
+    ).ask()
+    if dedupe is None:
+        return 130
+    path, data = _editable_document()
+    check = data.setdefault("fast_check", {})
+    check["check_alive"] = alive
+    if timeout is not None:
+        check["timeout"] = int(timeout)
+    data.setdefault("system", {})["scan_ai_dedupe"] = dedupe
     _apply_document(path, data)
     return 0
 
@@ -1649,8 +1224,101 @@ def _needs_alive_probe(asset: dict[str, Any]) -> bool:
     return value is None or str(value).strip() == ""
 
 
-def _assets_have_status_code(assets: list[dict[str, Any]], fields: list[str]) -> bool:
-    return "status_code" in fields and all("status_code" in asset for asset in assets)
+def _needs_index_status(options: dict[str, Any]) -> bool:
+    return bool(options.get("include")) and not options.get("check_alive")
+
+
+def _print_report_path(label: str, path: Path) -> None:
+    line = Text(f"✓ {label}  ", style="bold green")
+    line.append(str(path), style="cyan")
+    console.print(line)
+
+
+def _classic_aggregate_reports(
+    action: str, data: dict[str, Any], options: dict[str, Any], *,
+    query: str | None = None, target: str | None = None,
+    fields: list[str] | None = None, liveness: dict[str, Any] | None = None,
+) -> dict[str, Path]:
+    """Write Markdown/HTML/Excel reports for non-AI statistics and host-profile runs."""
+    if not options.get("report", True):
+        return {}
+    if not options.get("save", True) and not options.get("report_file"):
+        return {}
+    from core.agent import AgentQuery, AgentRun, _local_generic_summary
+    from core.aggregate_excel import write_aggregate_excel
+    from core.report import write_agent_report
+
+    language = options.get("report_lang") or "zh"
+    if language not in {"zh", "en", "both"}:
+        language = "zh"
+    now = datetime.now()
+    if action == "stat_query" and query is not None:
+        size = int(data.get("size") or 0)
+        purpose = "命令行统计聚合" if language != "en" else "CLI statistical aggregation"
+        run = AgentRun(
+            intent=(f'统计聚合：{query}' if language != "en" else f'Statistical aggregation: {query}'),
+            action="stat_query", state="completed", query=query, result_count=size, result_data=data,
+            stats_fields=list(fields or []),
+            queries=[AgentQuery(query=query, purpose=purpose, source="cli", strategy="balanced", available_count=size)],
+            started_at=now, finished_at=now, summary_source="local",
+        )
+    elif action == "host_query" and target:
+        run = AgentRun(
+            intent=(f'主机资产画像：{target}' if language != "en" else f'Host asset profile: {target}'),
+            action="host_query", state="completed", target=target, result_count=1, result_data=data,
+            liveness=dict(liveness or {}), started_at=now, finished_at=now, summary_source="local",
+        )
+    else:
+        return {}
+    run.summary = _local_generic_summary(run, language="en" if language == "en" else "zh")
+
+    report_path = options.get("report_file")
+    if report_path:
+        destination = Path(report_path).expanduser()
+    else:
+        label = f"host_{target}" if action == "host_query" else (query or "statistics")
+        run_dir = _ensure_run_dir(options, label)
+        stamp = options.get("_run_stamp") or datetime.now().strftime("%Y%m%d_%H%M%S")
+        destination = run_dir / f"report_{stamp}.md"
+    artifact = write_agent_report(run, destination, language=language)
+    suffix = destination.suffix if destination.suffix.lower() in {".html", ".htm"} else ".html"
+    html_path = artifact.with_suffix(suffix)
+    excel_path = write_aggregate_excel(run, artifact.with_suffix(".xlsx"), language="en" if language == "en" else "zh")
+    if not _machine_output(options):
+        _print_report_path(t("Markdown（README）报告已生成", "Markdown (README) report written"), artifact)
+        _print_report_path(t("HTML 报告已生成", "HTML report written"), html_path)
+        _print_report_path(t("Excel 报告已生成", "Excel report written"), excel_path)
+        if language == "both":
+            en_html = artifact.with_name(f"{artifact.stem}.en{suffix}")
+            if en_html.is_file():
+                _print_report_path(t("英文 HTML 报告已生成", "English HTML report written"), en_html)
+    return {"markdown": artifact, "html": html_path, "excel": excel_path}
+
+
+async def _probe_host_ports(data: dict[str, Any], target: str) -> dict[str, Any]:
+    """Run enabled local HTTP/TCP liveness checks for the ports in a host profile."""
+    from core.liveness import probe_host_ports
+
+    summary = await probe_host_ports(data, target=target)
+    data["liveness"] = summary
+    return summary
+
+
+def _liveness_summary(options: dict[str, Any], *, snapshot: dict | None = None) -> dict[str, Any]:
+    observations = options.get("_liveness")
+    if not observations:
+        return {}
+    data = snapshot or observations.summary("cli")
+    if not _machine_output(options):
+        console.print(t(
+            f"存活检测 · 已测 {data['checked']} · 有响应 {data['responsive']} · 未响应 {data['unresponsive']} · "
+            f"未确定 {data['inconclusive']} · 本地拦截 {data['blocked']} · 429 限流 {data['rate_limited']} · "
+            f"暂停未测 {data['deferred']} · 复用 {data['reused_records']} 条 · 不适用 {data['skipped_records']} 条",
+            f"Checks · {data['checked']} attempted · {data['responsive']} responded · {data['unresponsive']} no response · "
+            f"{data['inconclusive']} inconclusive · {data['blocked']} blocked · {data['rate_limited']} rate limited · "
+            f"{data['deferred']} deferred · {data['reused_records']} reused rows · {data['skipped_records']} skipped rows",
+        ), style="cyan")
+    return data
 
 
 async def _maybe_await(value: Any) -> Any:
@@ -1669,20 +1337,22 @@ async def _apply_alive_and_local_filters(
     include = {item.strip() for item in (options.get("include") or "").split(",") if item.strip()}
     check_alive = bool(options.get("check_alive"))
     needles = [item.strip().lower() for item in (options.get("key_word") or "").split(",") if item.strip()]
-    if not assets or (not include and not check_alive and not needles):
+    if not assets:
+        # Local columns belong to the stream schema, including empty pages.
+        return assets, insert_alive_status_field(fields) if check_alive else fields
+    if not include and not check_alive and not needles:
         return assets, fields
-    has_status_code = _assets_have_status_code(assets, fields)
-    if include and has_status_code:
+    use_index = not check_alive or "status_code" in fields
+    if include and use_index:
         assets = [asset for asset in assets if str(asset.get("status_code")) in include]
-    if (check_alive or (include and not has_status_code)) and assets:
+    if check_alive:
         pending = [asset for asset in assets if _needs_alive_probe(asset)]
         if pending:
-            urls = [asset_probe_target(asset) for asset in pending]
-            alive = await FastChecker.check_alive([url for url in urls if url], timeout=settings.fast_check.timeout)
-            for asset, url in zip(pending, urls, strict=True):
-                asset["alive_status"] = alive.get(url, "N/A") if url else "N/A"
+            if "_liveness" not in options:
+                options["_liveness"] = LivenessRun(settings.fast_check.timeout)
+            await options["_liveness"].observe(pending)
         fields = insert_alive_status_field(fields)
-        if include and not has_status_code:
+        if include and not use_index:
             assets = [asset for asset in assets if str(asset.get("alive_status")) in include]
     if needles:
         assets = [asset for asset in assets if any(needle in str(asset).lower() for needle in needles)]
@@ -1691,7 +1361,7 @@ async def _apply_alive_and_local_filters(
 
 async def _apply_agent_result_filters(run: Any, options: dict[str, Any], *, machine: bool) -> None:
     """Honor --check-alive / -i / -k on AI reconnaissance results before export and scan."""
-    if run.error or not run.assets:
+    if run.error or not run.assets or options.get("_page_filters_applied"):
         return
     if not options.get("check_alive") and not options.get("include") and not options.get("key_word"):
         return
@@ -1725,6 +1395,9 @@ async def _apply_agent_result_filters(run: Any, options: dict[str, Any], *, mach
         for strategy in ("precision", "balanced", "hypothesis", "recall")
         if any(value == strategy for value in run.asset_confidence)
     }
+    from core.agent import order_assets_by_confidence
+
+    order_assets_by_confidence(run)
     if options.get("include") or options.get("key_word"):
         run.scan_targets = []
         for asset in run.assets:
@@ -1750,6 +1423,7 @@ async def _decorate_pages(
     machine = _machine_output(options)
     async for page in pages:
         counters["pages"] += 1
+        counters["raw_records"] = counters.get("raw_records", 0) + len(page.records)
         values = [record.values for record in page.records]
         values, page.fields = await _apply_alive_and_local_filters(values, fields=page.fields, options=options)
         page.records = [AssetRecord(values=item) for item in values]
@@ -1765,44 +1439,78 @@ async def _decorate_pages(
         if machine:
             _emit_json(page, options["output_format"])
         else:
-            render_search_page(page, counters["pages"], options.get("display_rows") or min(100, len(page.records)))
+            render_search_page(page, counters["pages"], options.get("display_rows") or len(page.records))
         yield page
 
 
 def _note_credential_fallback(client: FofaClient, machine: bool) -> None:
     if machine or not client.used_fallback_key:
         return
-    console.print(
-        "[yellow]环境变量中的 FOFA_API_KEY 已被 FOFA 拒绝，本次已改用配置文件里的密钥。"
-        "请把 shell 中的 FOFA_API_KEY 更新为同一把 Key，并重新打开终端。[/]"
-    )
+    console.print(t(
+        "环境变量中的 FOFA_API_KEY 已被 FOFA 拒绝，本次已改用配置文件里的密钥。"
+        "请把 shell 中的 FOFA_API_KEY 更新为同一把 Key，并重新打开终端。",
+        "FOFA rejected FOFA_API_KEY from the environment. This session is using the saved key. "
+        "Update FOFA_API_KEY in your shell and reopen the terminal.",
+    ), style="yellow")
 
 
 async def _account(client: FofaClient, machine: bool) -> dict[str, Any]:
     if machine:
-        return await client.account()
-    with console.status("[cyan]正在验证 FOFA 账号与能力…[/]", spinner="dots"):
-        data = await client.account()
-    if not machine:
-        render_account(data)
-        _note_credential_fallback(client, machine)
+        return public_account(await client.account())
+    with console.status(t("正在读取 FOFA 账号状态…", "Checking FOFA account status…"), spinner="dots"):
+        data = public_account(await client.account())
+    render_account(data)
+    _note_credential_fallback(client, machine)
     return data
 
 
 async def _run_searches(client: FofaClient, queries: list[str], options: dict[str, Any]) -> None:
-    from core.scans import default_nuclei_template_ids
-
+    tier = None
     if _use_smart_fields(options):
         from core.fields import account_tier, merge_return_fields
 
         user_info = getattr(client, "user_info", None) or {}
         tier = account_tier(user_info.get("vip_level", user_info.get("level")))
-        intent = str(options.get("ai_query") or options.get("icon_query") or " ".join(queries))
+        intent = str(options.get("field_intent") or options.get("ai_query") or options.get("icon_query") or "")
         fields = merge_return_fields([], account_tier_name=tier, intent=f"{intent} {' '.join(queries)}")
+        if options.get("ai_fields"):
+            from providers.registry import ProviderRegistry, ProviderRouter
+
+            policy = SelectionPolicy(
+                intent=options.get("field_intent") or "", tier=tier, hints=tuple(fields), size=options.get("size") or settings.search.size,
+                max_records=options.get("max_records") or settings.search.max_records, max_pages=_search_window(options)[1],
+                require_status_code=_needs_index_status(options),
+            )
+
+            def notify(detail: str, _data: dict) -> None:
+                if _machine_output(options):
+                    return
+                if "source" in _data:
+                    # Initial choice and any automatic re-selection both go through here.
+                    render_selection_plan(_data)
+                else:
+                    console.print(detail, style="cyan", markup=False)
+
+            async with aclosing(ProviderRegistry(settings, execution_mode="interactive")) as registry:
+                selection = AISelection(policy, ProviderRouter(registry), notify)
+                await selection.choose()
+                await _run_search_batch(client, queries, options, fields, selection)
+            return
     else:
         fields = _fields(options.get("query_fields"))
+    if _needs_index_status(options):
+        fields = with_index_status(fields, smart=_use_smart_fields(options), tier=tier)
+    await _run_search_batch(client, queries, options, fields)
+
+
+async def _run_search_batch(
+    client: FofaClient, queries: list[str], options: dict[str, Any], fields: list[str], selection: AISelection | None = None,
+) -> None:
+    from core.scans import default_nuclei_template_ids
+
     start_page, pages = _search_window(options)
     size = options.get("size") or settings.search.size
+    max_records = options.get("max_records") or settings.search.max_records
     save = options.get("save", True)
     format_name = options.get("export_format") or settings.system.export_format
     merge_xlsx = bool(save and settings.system.sheet_merge and format_name == "xlsx" and len(queries) > 1)
@@ -1822,8 +1530,21 @@ async def _run_searches(client: FofaClient, queries: list[str], options: dict[st
     all_targets: list[str] = []
     try:
         for index, query in enumerate(queries, start=1):
+            if selection:
+                plan = selection.plan
+                fields, pages, size, max_records = plan["fields"], plan["max_pages"], plan["size"], plan["max_records"]
+            shared = options.get("_tool_search_budget")
+            if shared is not None:
+                records_left = shared["max_records"] - shared["records"]
+                pages_left = shared["max_pages"] - shared["pages"]
+                if records_left <= 0 or pages_left <= 0:
+                    if not _machine_output(options):
+                        console.print(t("已达到本次共享记录或页数上限，其余查询未执行。",
+                                        "The shared record/page cap was reached; remaining queries were not executed."), style="yellow")
+                    break
+                max_records, pages = min(max_records, records_left), min(pages, pages_left)
             if not _machine_output(options):
-                section("FOFA 资产检索", f"任务 {index}/{len(queries)}")
+                section(t("FOFA 资产检索", "FOFA asset search"), t("任务", "Task") + f" {index}/{len(queries)}")
                 render_query_overview(query, fields, pages, size, bool(options.get("full")), **_run_switch_flags(options))
             request = SearchRequest(
                 query=query,
@@ -1832,12 +1553,13 @@ async def _run_searches(client: FofaClient, queries: list[str], options: dict[st
                 full=options.get("full", False),
                 page=start_page,
                 max_pages=pages,
-                max_records=options.get("max_records") or settings.search.max_records,
+                max_records=max_records,
                 dedupe_by=_fields(options.get("dedupe_by")) if options.get("dedupe_by") else [],
             )
             counters: dict[str, Any] = {"pages": 0, "records": 0, "targets": []}
             started = time.monotonic()
-            decorated = _decorate_pages(client.iter_search(request), options=options, counters=counters)
+            stream = selection.stream(client, request) if selection else client.iter_search(request)
+            decorated = _decorate_pages(stream, options=options, counters=counters)
             artifact: Path | None = None
             status = None if _machine_output(options) else console.status("[cyan]正在请求 FOFA 连续分页…[/]", spinner="dots")
             if status:
@@ -1859,6 +1581,9 @@ async def _run_searches(client: FofaClient, queries: list[str], options: dict[st
             finally:
                 if status:
                     status.stop()
+                if shared is not None:
+                    shared["records"] += counters.get("raw_records", 0)
+                    shared["pages"] += counters["pages"]
             all_targets.extend(url for url in counters["targets"] if url not in all_targets)
             if not _machine_output(options):
                 render_search_summary(
@@ -1882,9 +1607,22 @@ async def _run_searches(client: FofaClient, queries: list[str], options: dict[st
                 if scan_status in {"declined", "cancelled"}:
                     options["_scan_cancelled"] = True
                     return
+    except BaseException as exc:
+        if workbook is not None:
+            workbook.close(discard=True)
+            workbook = None
+        if isinstance(exc, ValueError) and str(exc) == "FOFA fields changed during export":
+            from core.models import FofaErrorCode
+
+            raise FofaError(FofaErrorCode.INVALID_RESPONSE, t(
+                "分页返回字段发生变化，导出已停止；已有文件保持不变。请核对返回字段后重试。",
+                "Return fields changed between pages. Export stopped and existing files were preserved. Check the field selection.",
+            )) from exc
+        raise
     finally:
         if workbook is not None:
             workbook.close()
+    _liveness_summary(options)
     run_dir_value = options.get("_run_dir")
     if save and run_dir_value and all_targets:
         targets_path = Path(run_dir_value) / "targets.txt"
@@ -2345,17 +2083,30 @@ def _print_run_usage(run: Any, router: Any) -> None:
     events = getattr(router, "events", None)
     if events is not None:
         run.route_events = [event.model_dump(mode="json") for event in events]
-    run.finished_at = datetime.now()
+    if run.finished_at is None:
+        run.finished_at = datetime.now(tz=run.started_at.tzinfo)
     render_run_usage(run)
 
 
 async def _export_agent_assets(run: Any, options: dict[str, Any]) -> Path | None:
     if not options.get("save", True) or not run.assets:
         return None
-    fields = list(run.fields or [])
-    if not fields:
-        fields = list(dict.fromkeys(key for asset in run.assets for key in asset))
-    records = [AssetRecord(values={field: asset.get(field) for field in fields}) for asset in run.assets]
+    from core.agent import order_assets_by_confidence
+
+    order_assets_by_confidence(run)
+    base_fields = list(run.fields or [])
+    if not base_fields:
+        base_fields = list(dict.fromkeys(key for asset in run.assets for key in asset))
+    english = options.get("report_lang") == "en"
+    evidence_field = "Confidence" if english else "置信度"
+    include_evidence = bool(run.asset_confidence) and evidence_field not in base_fields
+    fields = [*base_fields, evidence_field] if include_evidence else base_fields
+    records: list[AssetRecord] = []
+    for index, asset in enumerate(run.assets):
+        values = {field: asset.get(field) for field in base_fields}
+        if include_evidence and index < len(run.asset_confidence):
+            values[evidence_field] = GRADES.get(run.asset_confidence[index], UNGRADED).label("en" if english else "zh")
+        records.append(AssetRecord(values=values))
     query = run.query or run.intent or "agent"
     path, format_name = _query_export_path(options, query, 1, 1)
     artifact, _ = await export_pages(records_to_pages(records, fields, query), path, format_name)
@@ -2468,14 +2219,153 @@ async def _agent_scan_and_report(run: Any, options: dict[str, Any], machine: boo
         )
         run.report_artifact = str(artifact)
         if not machine:
-            console.print(f"[bold green]✓ {t('AI 侦察报告已生成：', 'AI report written:')}[/][cyan]{artifact}[/]")
-            html_artifact = artifact.with_suffix(".html")
+            def show_report(label: str, path: Path) -> None:
+                line = Text(f"✓ {label}  ", style="bold green")
+                line.append(str(path), style="cyan")
+                console.print(line)
+
+            show_report(t("Markdown 报告已生成", "Markdown report written"), artifact)
+            suffix = destination.suffix if destination.suffix.lower() in {".htm", ".html"} else ".html"
+            html_artifact = artifact.with_suffix(suffix)
             if html_artifact.is_file():
-                console.print(f"[bold green]✓ {t('HTML 测绘报告已生成：', 'HTML report written:')}[/][cyan]{html_artifact}[/]")
-            english_html = artifact.with_name(f"{artifact.stem}.en.html")
-            if english_html.is_file():
-                console.print(f"[bold green]✓ English HTML report：[/][cyan]{english_html}[/]")
+                show_report(t("HTML 安全报告已生成", "HTML security report written"), html_artifact)
+            english_html = artifact.with_name(f"{artifact.stem}.en{suffix}")
+            if options.get("report_lang") == "both" and english_html.is_file():
+                show_report(t("英文 HTML 报告已生成", "English HTML report written"), english_html)
+        if run.action.value in {"host_query", "stat_query"}:
+            from core.aggregate_excel import write_aggregate_excel
+
+            excel_path = write_aggregate_excel(
+                run, artifact.with_suffix(".xlsx"),
+                language="en" if options.get("report_lang") == "en" else "zh",
+            )
+            if not machine:
+                show_report(t("Excel 报告已生成", "Excel report written"), excel_path)
     return scan_status, scan_error
+
+
+async def _route_query_request(client: FofaClient, options: dict[str, Any]) -> bool:
+    """AI tool planning for -q only when --ai-fields is explicit, independent of final analysis."""
+    from core.query_constraints import apply_query_constraints
+    from core.tool_routing import ToolRoutingError, is_explicit_expression, plan_query_tools
+    from providers.registry import ProviderRegistry, ProviderRouter
+
+    original = str(options["query"])
+    machine = _machine_output(options)
+    if not machine:
+        console.print(t("AI 正在理解需求并选择查询工具…", "AI is interpreting the request and selecting query tools…"), style="cyan")
+    registry = ProviderRegistry(settings, execution_mode="interactive")
+    router = ProviderRouter(registry)
+    plan: dict[str, Any] = {}
+    plan_artifact: Path | None = None
+    try:
+        def source_progress(stage: str, detail: str) -> None:
+            if not machine:
+                console.print(f"{stage} · {detail}", markup=False)
+
+        plan = await plan_query_tools(router, original, getattr(client, "user_info", None) or {},
+                                      web_search=options.get("deepseek_search"), progress=source_progress, caps={
+            "max_records": options.get("max_records") or settings.search.max_records,
+            "max_pages": _search_window(options)[1], "size": options.get("size") or settings.search.size,
+            "analysis": bool(options.get("analysis")), "active_scan_requested": bool(options.get("nuclei")),
+        })
+        prepared = plan["steps"]
+        for step in prepared:
+            if step["tool"] == "batch_query" and step["target"]:
+                from core.query_validation import validate_query
+
+                queries = _combine_batch_queries(_load_batch(step["target"]), options.get("batch_group_size") or 100)
+                if not queries or any(validate_query(query) or not is_explicit_expression(query) for query in queries):
+                    raise ToolRoutingError(t("批量文件缺少有效查询，未提交文件中的自然语言。", "The batch file contains invalid queries."))
+                step["queries"] = [apply_query_constraints(query, step["constraints"]) for query in queries]
+        options["_tool_plan"] = plan
+        plan["status"] = "planned"
+        if options.get("save", True):
+            if options.get("outfile"):
+                destination = Path(options["outfile"]).expanduser()
+                plan_artifact = destination.with_name(f"{destination.stem}.tool-plan.json")
+            else:
+                plan_artifact = _ensure_run_dir(options, original) / "tool-plan.json"
+            plan_artifact.parent.mkdir(parents=True, exist_ok=True)
+            plan_artifact.write_text(json.dumps(plan, ensure_ascii=False, indent=2), encoding="utf-8")
+        if not machine:
+            section(t("AI 查询工具计划", "AI query tool plan"),
+                    t("由模型选择，参数与范围已校验", "Model-selected; parameters and scope validated"))
+            for index, step in enumerate(prepared, 1):
+                console.print(f'{index}. {step["tool"]} · {step["purpose"]}', markup=False)
+        if prepared[0]["tool"] == "vulnerability_query":
+            options["ai_query"], options["query"] = original, None
+            options["_tool_routed"] = True
+            options["_planning_only"] = True
+            plan["status"] = "delegated"
+            return False
+        from core.fields import account_tier
+
+        info = getattr(client, "user_info", None) or {}
+        limits = SelectionPolicy(
+            intent=original + "；" + str(options.get("field_intent") or ""),
+            tier=account_tier(info.get("vip_level", info.get("level"))), size=options.get("size") or settings.search.size,
+            max_records=options.get("max_records") or settings.search.max_records, max_pages=_search_window(options)[1],
+        ).review(None)["constraints"]
+        budget = {"max_records": limits["max_records"], "max_pages": limits["max_pages"], "records": 0, "pages": 0}
+        options["_tool_search_budget"] = budget
+        # Every step is prepared before the first request, avoiding partial work
+        # followed by a preventable local syntax/constraint failure.
+        for step_number, step in enumerate(prepared, 1):
+            action = step["tool"]
+            if action == "host_query":
+                data = await client.host_profile(step["target"], detail=bool(options.get("host_detail", True)))
+                if options.get("check_alive"):
+                    step["liveness"] = await _probe_host_ports(data, step["target"])
+                step["executed"] = True
+                if machine:
+                    _emit_json({"tool": action, "target": step["target"], "result": data}, options["output_format"])
+                else:
+                    render_host(data)
+                continue
+            if action == "stat_query":
+                step["executed_queries"] = []
+                for query in step["queries"]:
+                    data = await client.stats(query, step["stats_fields"], size=5)
+                    step["executed_queries"].append(query)
+                    if machine:
+                        _emit_json({"tool": action, "query": query, "fields": step["stats_fields"], "result": data},
+                                   options["output_format"])
+                    else:
+                        render_stats(data, query)
+                continue
+            queries = list(step["queries"])
+            if action == "icon_query":
+                if budget["records"] >= budget["max_records"] or budget["pages"] >= budget["max_pages"]:
+                    continue
+                query = await IconHashCalculator.get_hash(step["target"])
+                if not query:
+                    raise ToolRoutingError(t("未能取得来源网站图标，未猜测 Hash 值。", "Could not fetch the favicon; no hash was guessed."))
+                queries = [apply_query_constraints(query, step["constraints"])]
+                if not machine:
+                    console.print(t("已计算图标 Hash：", "Computed favicon hash: ") + queries[0], markup=False)
+            step["compiled_queries"] = queries
+            local = {**options, "query": None, "icon_query": None, "ai_query": None,
+                     "field_intent": options.get("field_intent") or original}
+            if options.get("outfile") and len(prepared) > 1:
+                destination = Path(options["outfile"])
+                local["outfile"] = destination.with_name(f"{destination.stem}_step{step_number}{destination.suffix}")
+            await _run_searches(client, queries, local)
+            step["executed"] = budget["pages"]
+        plan["budget_used"] = dict(budget)
+        plan["status"] = "completed"
+        return True
+    except (ValueError, asyncio.TimeoutError) as exc:
+        plan["status"] = "failed"
+        raise click.ClickException(str(exc) or t("AI 工具规划超时，未将自然语言直接发送到 FOFA。",
+                                                 "AI tool planning timed out; the request was not sent as FOFA syntax.")) from exc
+    except BaseException:
+        plan["status"] = "failed"
+        raise
+    finally:
+        if plan_artifact is not None:
+            plan_artifact.write_text(json.dumps(plan, ensure_ascii=False, indent=2), encoding="utf-8")
+        await registry.aclose()
 
 
 async def _main_async(**options: Any) -> int:
@@ -2501,13 +2391,14 @@ async def _main_async(**options: Any) -> int:
                         timezone=options["schedule_timezone"],
                         queries=list(options.get("schedule_queries") or []),
                         check_alive=options.get("check_alive") if options.get("_explicit_check_alive") else None,
+                        language="en" if options.get("report_lang") == "en" else "zh",
                     )
                 if operation == "update" and not options.get("schedule_id"):
                     raise click.UsageError("--schedule-id is required")
                 item = schedules.update(options["schedule_id"], request) if operation == "update" else schedules.create(request)
                 payload = {"schedule": item, "worker": schedules.worker_status()}
             elif operation == "run-due":
-                payload = {"runs": await run_due(schedules)}
+                payload = {"runs": await run_due(schedules, heartbeat=False)}
             elif operation in {"pause", "resume", "stop", "delete", "history"}:
                 if not options.get("schedule_id"):
                     raise click.UsageError("--schedule-id is required")
@@ -2521,7 +2412,9 @@ async def _main_async(**options: Any) -> int:
                     payload = {"schedule": schedules.set_enabled(options["schedule_id"], operation == "resume")}
             else:
                 payload = {"schedules": schedules.list(), "worker": schedules.worker_status()}
-            index = write_schedule_index(schedules, Path(settings.system.output_dir).resolve() / "schedules")
+            from service.paths import output_root
+
+            index = write_schedule_index(schedules, output_root() / "schedules")
             payload["index"] = str(index)
             _emit_json(payload, options["output_format"] if machine else "json")
             return 0
@@ -2541,9 +2434,10 @@ async def _main_async(**options: Any) -> int:
         if options.get("check_stale"):
             requested = options.get("integration_agent")
             if not requested:
-                raise click.UsageError("--check-stale requires --agent <name|all>")
+                raise click.UsageError(t("--check-stale 需要搭配 --agent <name|all>", "--check-stale requires --agent <name|all>"))
             if options.get("export_skill") or options.get("import_skill") or options.get("uninstall_integration"):
-                raise click.UsageError("--check-stale cannot be combined with installation/export/removal")
+                raise click.UsageError(t("--check-stale 不能与导入、导出或卸载同时使用。",
+                                         "--check-stale cannot be combined with import, export or removal."))
             targets = [host.id for host in HOSTS] if requested == "all" else [requested]
             states = [integration_status(target, scope=options["integration_scope"], root=options.get("project_root"))
                       for target in targets]
@@ -2552,7 +2446,7 @@ async def _main_async(**options: Any) -> int:
             return 0 if ok else 1
 
         if options.get("export_skill") and options.get("import_skill"):
-            raise click.UsageError("Choose --export-skill or --import-skill")
+            raise click.UsageError(t("--export-skill 和 --import-skill 只能选择一项。", "Choose --export-skill or --import-skill."))
         if options.get("export_skill"):
             if options.get("dry_run"):
                 _emit_json({"planned_skill_archive": str(options["export_skill"])}, options["output_format"] if machine else "json")
@@ -2565,7 +2459,7 @@ async def _main_async(**options: Any) -> int:
             return 0
         if options.get("import_skill"):
             if not options.get("integration_agent") or options["integration_agent"] == "all":
-                raise click.UsageError("--import-skill requires one --agent target")
+                raise click.UsageError(t("--import-skill 需要通过 --agent 指定单个宿主。", "--import-skill requires one --agent target."))
             try:
                 changes = import_skill(
                     options["import_skill"],
@@ -2581,22 +2475,24 @@ async def _main_async(**options: Any) -> int:
             return 0
 
         if options.get("list_integrations"):
-            payload = {"hosts": supported_hosts()}
+            payload = {"hosts": supported_hosts(display_language=None if machine else language())}
             if machine:
                 _emit_json(payload, options["output_format"])
             else:
-                section("智能体集成支持矩阵", "MCP 与 Skill")
+                section(t("智能体集成支持矩阵", "Supported integrations"), t("MCP 与 Skill", "MCP and Skills"))
+                delimiter = t("：", ": ")
                 for host in payload["hosts"]:
                     console.print(
-                        f"[bold cyan]{host['id']:<20}[/] MCP：[green]{_support_label(host['mcp'])}[/]  "
-                        f"Skill：[green]{_support_label(host['skills'])}[/]"
+                        f"[bold cyan]{host['id']:<20}[/] MCP{delimiter}[green]{_support_label(host['mcp'])}[/]  "
+                        f"Skill{delimiter}[green]{_support_label(host['skills'])}[/]"
                     )
                     if host["notes"]:
                         console.print(f"  [dim]{host['notes']}[/]")
             return 0
         requested = options.get("integration_agent")
         if not requested:
-            raise click.UsageError("integrate 需要 --agent <name|all>，或使用 --list 查看支持矩阵。")
+            raise click.UsageError(t("integrate 需要 --agent <name|all>，或使用 --list 查看支持矩阵。",
+                                     "Use integrate with --agent <name|all> or --list to see supported integrations."))
         targets = [host.id for host in HOSTS] if requested == "all" else [requested]
         root = Path(options["project_root"]).expanduser() if options.get("project_root") else Path.cwd()
         try:
@@ -2609,6 +2505,7 @@ async def _main_async(**options: Any) -> int:
                     uninstall=bool(options.get("uninstall_integration")),
                     dry_run=bool(options.get("dry_run")),
                     force=bool(options.get("force_integration")),
+                    display_language=None if machine else language(),
                 ).as_dict()
                 for target in targets
             ]
@@ -2618,20 +2515,23 @@ async def _main_async(**options: Any) -> int:
         if machine:
             _emit_json(payload, options["output_format"])
         else:
-            verb = "预览" if options.get("dry_run") else ("卸载" if options.get("uninstall_integration") else "安装")
-            section(
-                f"智能体集成{verb}",
-                f"范围：{_SCOPE_LABELS.get(options.get('integration_scope') or 'user', options.get('integration_scope') or 'user')}",
-            )
+            if options.get("uninstall_integration"):
+                heading = t("智能体集成卸载", "Remove agent integrations")
+            else:
+                heading = t("智能体集成安装", "Install agent integrations")
+            if options.get("dry_run"):
+                heading += t("预览", " · Preview")
+            scope = t("项目级", "Project") if options.get("integration_scope") == "project" else t("用户级", "User")
+            section(heading, t(f"范围：{scope}", f"Scope: {scope}"))
             for result in results:
                 console.print(
                     f"[bold green]✓ {result['target']}[/] · MCP {_support_label(result['mcp_support'])} · "
                     f"Skill {_support_label(result['skill_support'])}"
                 )
                 for change in result["changes"]:
-                    console.print(f"  [dim]{change}[/]")
+                    console.print("  " + _integration_change(change), style="dim", markup=False)
                 for note in result["notes"]:
-                    console.print(f"  [yellow]{note}[/]")
+                    console.print("  " + note, style="yellow", markup=False)
                 if result["deeplink"]:
                     console.print(f"  [cyan]{result['deeplink']}[/]")
         return 0
@@ -2644,53 +2544,45 @@ async def _main_async(**options: Any) -> int:
         return await asyncio.to_thread(_interactive_init)
     if action == "models":
         from providers.registry import ProviderRegistry
+        from utils.model_setup import catalog_error, model_label
 
         registry = ProviderRegistry(settings, execution_mode="interactive")
-        try:
-            catalog: dict[str, Any] = {}
-            for name, provider in registry.providers.items():
+        limit = asyncio.Semaphore(4)
+
+        async def read_catalog(provider):
+            async with limit:
                 try:
-                    catalog[name] = await provider.discover_catalog()
+                    return await provider.discover_catalog()
                 except Exception as exc:
-                    catalog[name] = {"error": str(exc)}
+                    return {"error": catalog_error(exc)}
+
+        try:
+            results = await asyncio.gather(*(read_catalog(provider) for provider in registry.providers.values()))
+            catalog = dict(zip(registry.providers, results, strict=True))
         finally:
             await registry.aclose()
         if machine:
             _emit_json(catalog, options["output_format"])
         else:
-            section("模型目录", "名称、上下文和输出上限来自各接口实时返回")
+            section(t("模型目录", "Model catalog"), t("用 fofamap models --configure 选择模型", "Select with fofamap models --configure"))
+            if not catalog:
+                console.print(t("还没有配置模型。", "No models configured yet."))
             for name, rows in catalog.items():
-                console.print(f"\n[bold cyan]{name}[/]")
+                console.print(name, style="bold cyan", markup=False)
                 if isinstance(rows, dict):
-                    console.print(f"  [yellow]{rows.get('error')}[/]")
+                    console.print(rows["error"], style="yellow", markup=False)
                     continue
                 if not rows:
-                    console.print("  [dim]接口没有返回模型[/]")
+                    console.print(t("接口没有返回模型", "No models returned"), style="dim")
                 for item in rows:
-                    console.print(f"  {_model_choice_label(item)}")
+                    console.print("  " + model_label(item), markup=False, highlight=False)
         return 0
     if action == "fields":
         catalog = field_catalog()
         if machine:
             _emit_json(catalog, options["output_format"])
         else:
-            section("FOFA 字段目录", f"版本 {catalog['version']} · {catalog.get('source', '')}")
-            console.print("[bold cyan]基础返回字段[/]\n" + ", ".join(catalog["base"]))
-            if catalog.get("compat"):
-                console.print("\n[bold yellow]兼容返回字段（非官方附录，按需自行指定）[/]\n" + ", ".join(catalog["compat"]))
-            for tier, fields in catalog["tiers"].items():
-                console.print(f"\n[bold green]{tier}[/]\n" + ", ".join(fields))
-            if catalog.get("memberships"):
-                console.print(f"\n[bold cyan]会员等级与 API 权限[/]  [dim]{catalog.get('membership_source', '')}[/]")
-                for item in catalog["memberships"]:
-                    host = "是" if item["host_api"] else "否"
-                    stats = "是" if item["stats_api"] else "否"
-                    extra = f" · {item['notes']}" if item.get("notes") else ""
-                    console.print(
-                        f"  vip_level={item['vip_level']:<3} {item['name']:<8}  "
-                        f"主机聚合 {host} · 统计聚合 {stats} · {item['requests_per_second']:g} req/s{extra}"
-                    )
-            console.print("\n[dim]查询语法请运行 `fofamap syntax`；规则库请运行 `fofamap rules`。[/]")
+            render_field_catalog(catalog)
         return 0
     if action == "syntax":
         from core.syntax import syntax_catalog
@@ -2699,7 +2591,7 @@ async def _main_async(**options: Any) -> int:
         if machine:
             _emit_json(catalog, options["output_format"])
         else:
-            section("FOFA 官方查询语法", catalog["source"])
+            section(t("FOFA 官方查询语法", "FOFA syntax reference"), catalog["source"])
             for item in catalog["operators"]:
                 console.print(f"[bold cyan]{item['op']:<4}[/] {item['meaning']}")
             console.print()
@@ -2716,19 +2608,36 @@ async def _main_async(**options: Any) -> int:
             _emit_json(catalog, options["output_format"])
         else:
             section("FOFA 规则库参考集",
-                    f"{catalog['count']}/{catalog['total']} 条 · {catalog['official_category_count']} 类 · {catalog['source']}")
+                    f"{catalog['count']}/{catalog['total']} 条 · {catalog['official_category_count']} 个官网分类"
+                    f" · {catalog['threat_count']} 条高危漏洞规则 · {catalog['source']}")
             console.print(f"[dim]{catalog['note']}[/]")
             if options.get("rule_categories"):
-                console.print(f"[cyan]核验日期 {catalog['checked_at']} · 已核验 {catalog['verified_count']} · "
-                              f"旧版待复核 {catalog['legacy_count']}[/]")
+                console.print(f"[cyan]规则快照 {catalog['checked_at']} · 产品规则 {catalog['library_total']} "
+                              f"（已确认 {catalog['verified_count']} / legacy {catalog['legacy_count']}）"
+                              f" · 高危漏洞 {catalog['threat_count']}[/]")
                 for item in catalog["category_summary"]:
-                    console.print(f"  [bold cyan]{item['name']:<18}[/] {item['count']:>4} 条 · 已核验 {item['verified']}")
+                    suffix = ""
+                    if item.get("kind") == "vulnerability":
+                        suffix = " · 暴露面规则"
+                    elif item.get("legacy_category"):
+                        suffix = " · 旧分类兼容"
+                    console.print(f"  [bold cyan]{item['name']:<18}[/] {item['count']:>4} 条 · 已确认 {item['verified']}{suffix}")
                 return 0
             for category, rules in catalog["categories"].items():
                 console.print(f"\n[bold green]{category}[/]")
                 for rule in rules:
-                    status = "" if rule["verified"] else " [dim](legacy，未复核)[/]"
-                    console.print(f"  [bold cyan]{rule['name']:<20}[/] {rule['query']}{status}")
+                    if rule.get("kind") == "vulnerability":
+                        meta = " · ".join(
+                            part for part in (
+                                "/".join(rule.get("cve") or []),
+                                rule.get("severity") or "",
+                                "暴露面规则，不代表已确认漏洞",
+                            ) if part
+                        )
+                        console.print(f"  [bold cyan]{rule['name']:<20}[/] {rule['query']} [dim]({meta})[/]")
+                    else:
+                        status = "" if rule["verified"] else " [dim](legacy)[/]"
+                        console.print(f"  [bold cyan]{rule['name']:<20}[/] {rule['query']}{status}")
         return 0
     if action == "serve":
         from service.api import main as serve
@@ -2758,7 +2667,7 @@ async def _main_async(**options: Any) -> int:
         queries.extend(_combine_batch_queries(batch_queries, options.get("batch_group_size") or 100))
     if options.get("icon_query"):
         if not machine:
-            section("图标哈希计算", options["icon_query"])
+            section(t("图标哈希计算", "Favicon hash"), options["icon_query"])
         try:
             icon_query = await IconHashCalculator.get_hash(options["icon_query"])
         except ValueError as exc:
@@ -2774,87 +2683,75 @@ async def _main_async(**options: Any) -> int:
         except ValueError as exc:
             raise click.ClickException(str(exc)) from exc
         if not machine:
-            section("本地图标哈希计算", options["icon_file"])
+            section(t("本地图标哈希计算", "Local favicon hash"), options["icon_file"])
             console.print(f"[green]✓[/] 已生成 FOFA 语句：[bold cyan]{icon_query}[/]")
         queries.append(icon_query)
 
     async with FofaClient() as client:
         if action == "account":
-            data = await client.account()
+            data = await _account(client, machine)
             if machine:
                 _emit_json(data, options["output_format"])
-            else:
-                render_account(data)
-                _note_credential_fallback(client, machine)
             return 0
-        await _account(client, machine)
+        advisory_only = advisory_only_request(str(options.get("ai_query") or ""))
+        if not advisory_only or options.get("host_query") or options.get("count_query"):
+            await _account(client, machine)
+        if options.get("query") and not options.get("_tool_routed"):
+            if _query_uses_ai_planning(options):
+                handled = await _route_query_request(client, options)
+                if handled:
+                    return 130 if options.get("_scan_cancelled") else 0
+                queries = []
         if options.get("host_query"):
-            data = await client.host_profile(
-                str(options["host_query"]).strip().strip("'\""),
-                detail=bool(options.get("host_detail", True)),
-            )
+            target = str(options["host_query"]).strip().strip("'\"")
+            data = await client.host_profile(target, detail=bool(options.get("host_detail", True)))
+            if options.get("check_alive"):
+                await _probe_host_ports(data, target)
             if machine:
                 _emit_json(data, options["output_format"])
             else:
-                section("主机聚合查询")
+                section(t("主机聚合查询", "Host details"))
                 render_host(data)
+            _classic_aggregate_reports(
+                "host_query", data, options, target=target,
+                liveness=data.get("liveness") if isinstance(data.get("liveness"), dict) else None,
+            )
             return 0
         if options.get("count_query"):
-            data = await client.stats(
-                options["count_query"],
-                _fields(options.get("query_fields") or "country,port,org"),
-                size=options.get("size") or 5,
-            )
+            fields = _fields(options.get("query_fields") or "country,port,org")
+            data = await client.stats(options["count_query"], fields, size=options.get("size") or 5)
             if machine:
                 _emit_json(data, options["output_format"])
             else:
-                section("FOFA 统计聚合")
+                section(t("FOFA 统计聚合", "FOFA statistics"))
                 render_stats(data, options["count_query"])
+            _classic_aggregate_reports("stat_query", data, options, query=options["count_query"], fields=fields)
             return 0
         if options.get("ai_query"):
-            from core.agent import FofaAgent
+            from core.agent import AgentState, FofaAgent
             from providers.registry import ProviderRegistry, ProviderRouter
 
-            task_started = datetime.now()
-
+            if liveness_intent(str(options["ai_query"])) is False:
+                options["check_alive"] = False
             registry = ProviderRegistry(settings, execution_mode="interactive")
             router = ProviderRouter(registry)
-            search_override = options.get("deepseek_search")
-            if search_override is not None and "deepseek" in registry.providers:
-                registry.providers["deepseek"].profile.search_enabled = bool(search_override)
-            search_context = ""
-            providers = getattr(registry, "providers", {})
-            profile_for_task = getattr(router, "_profile_for_task", None)
-            planner_name = profile_for_task("planner") if callable(profile_for_task) else ""
-            planner = providers.get(planner_name) if planner_name else None
-            if planner is not None and planner.profile.search_enabled and showcase_for(str(options["ai_query"])) is None:
-                try:
-                    brief = await build_search_context(router, planner, str(options["ai_query"]))
-                    search_context = brief.notes
-                    if not machine and brief.reason:
-                        render_deep_search(brief.reason, notes=bool(brief.notes))
-                except Exception as exc:
-                    if not machine:
-                        render_deep_search(
-                            "",
-                            failed=t(
-                                f"深度搜索暂不可用，继续使用对话模型：{exc}",
-                                f"Deep search is unavailable. Continuing with the chat model: {exc}",
-                            ),
-                        )
             live: Live | None = None
             live_started = False
             latest_page: SearchPage | None = None
             if not machine:
                 section(
-                    t("AI 智能侦察", "AI reconnaissance"),
+                    t("AI 任务助手", "AI assistant"),
                     t("实时展示执行阶段、查询语句和资产结果", "Live stages, queries, and assets"),
                 )
                 render_run_switches(**_run_switch_flags(options))
-                live = Live("", console=console, refresh_per_second=8, transient=True)
+                if console.is_interactive:
+                    live = Live("", console=console, refresh_per_second=8, transient=True)
 
             def on_progress(agent_run, _step) -> None:
                 nonlocal live_started
+                # Capture once after page processing, before the summary prompt is built.
+                if _step and _step.state == AgentState.SUMMARIZE and options.get("_liveness"):
+                    agent_run.liveness = options["_liveness"].summary("cli")
                 if live is None:
                     return
                 live.update(build_agent_progress(agent_run, latest_page), refresh=True)
@@ -2874,6 +2771,7 @@ async def _main_async(**options: Any) -> int:
                     agent_run.fields = fields
                     page.fields = fields
                     page.records = [AssetRecord(values=item) for item in values]
+                    options["_page_filters_applied"] = True
                 latest_page = page
                 on_progress(agent_run, None)
 
@@ -2887,19 +2785,25 @@ async def _main_async(**options: Any) -> int:
                         scan_requested=bool(options.get("nuclei")),
                         max_records=options.get("max_records") or settings.search.max_records,
                         max_pages=_search_window(options)[1],
+                        size=(options.get("size") or settings.search.size) if options.get("ai_fields") else 100,
                         fields=None if _use_smart_fields(options) else _fields(options.get("query_fields")),
                         smart_fields=_use_smart_fields(options),
-                        on_progress=on_progress if not machine else None,
+                        ai_fields=bool(options.get("ai_fields")),
+                        require_status_code=_needs_index_status(options),
+                        on_progress=on_progress if not machine or options.get("check_alive") else None,
                         on_page=on_page if need_page_observer else None,
-                        search_context=search_context,
+                        web_search=options.get("deepseek_search"),
                         report_language="en" if options.get("report_lang") == "en" else "zh",
                         sample=wants_sample(str(options.get("ai_query") or "")),
+                        summarize=not options.get("_planning_only", False),
+                        check_alive=bool(options.get("check_alive")),
                     )
-                    run.started_at = task_started
                 finally:
                     if live is not None and live_started:
                         live.stop()
                 await _apply_agent_result_filters(run, options, machine=machine)
+                if options.get("_liveness"):
+                    run.liveness = _liveness_summary(options, snapshot=run.liveness)
                 if not machine:
                     render_agent(run)
                 if run.error:
@@ -2917,11 +2821,11 @@ async def _main_async(**options: Any) -> int:
                     if not machine:
                         _print_run_usage(run, router)
                     if machine:
-                        _emit_json(run, options["output_format"])
+                        _emit_json(public_agent_run(run), options["output_format"])
                     return 2
-                scan_status, _ = await _agent_scan_and_report(run, options, machine, router)
                 if not machine:
                     _print_run_usage(run, router)
+                scan_status, _ = await _agent_scan_and_report(run, options, machine, router)
                 if machine:
                     _emit_json(run, options["output_format"])
                 return 130 if scan_status in {"declined", "cancelled"} else 0
@@ -2933,8 +2837,22 @@ async def _main_async(**options: Any) -> int:
     raise click.UsageError("请选择向导任务，或提供 -q/-ai/-hq/-cq/-ico/-bq 参数。")
 
 
-@click.command(context_settings={"help_option_names": ["-h", "--help"], "max_content_width": 120})
-@click.version_option(VERSION, "-V", "--version", prog_name="FofaMap")
+class _LocalizedCommand(click.RichCommand):
+    """Rich Click processes --help before the main callback runs."""
+
+    def format_usage(self, ctx: click.Context, formatter: click.HelpFormatter) -> None:
+        formatter.write_usage(ctx.command_path, " ".join(self.collect_usage_pieces(ctx)), prefix=t("用法：", "Usage:"))
+
+
+@click.command(
+    cls=_LocalizedCommand,
+    options_metavar=t("[选项]", "[OPTIONS]"),
+    context_settings={"help_option_names": ["-h", "--help"], "max_content_width": 120},
+    help=t("FOFA 资产检索、导出、MCP 与多模型智能体。无参数启动交互式向导。",
+           "FOFA asset search, exports, MCP and AI assistants. Run without arguments to open the interactive menu."),
+)
+@click.help_option("-h", "--help", help=t("显示帮助并退出。", "Show this help and exit."))
+@click.version_option(VERSION, "-V", "--version", prog_name="FofaMap", help=t("显示版本并退出。", "Show the version and exit."))
 @click.argument(
     "cmd", required=False, type=click.Choice(["account", "fields", "syntax", "rules", "serve", "init", "integrate", "models", "schedule"])
 )
@@ -2949,6 +2867,15 @@ async def _main_async(**options: Any) -> int:
             "claude",
             "claude-code",
             "opencode",
+            "zcode",
+            "z-code",
+            "workbuddy",
+            "work-buddy",
+            "codebuddy",
+            "pi",
+            "pi-agent",
+            "generic",
+            "stdio",
             "deepseek-harness",
             "deepseek",
             "dsh",
@@ -2960,7 +2887,7 @@ async def _main_async(**options: Any) -> int:
             "gork",
         ]
     ),
-    help="安装目标；all 表示全部支持的智能体",
+    help=t("安装目标；all 表示全部支持的智能体", "Installation target. Use all for every supported agent."),
 )
 @click.option(
     "--scope",
@@ -2968,126 +2895,291 @@ async def _main_async(**options: Any) -> int:
     type=click.Choice(["user", "project"]),
     default="user",
     show_default=True,
-    help="用户级或项目级",
+    help=t("用户级或项目级", "User or project scope."),
 )
 @click.option(
     "--schedule-action",
     type=click.Choice(["menu", "create", "update", "list", "pause", "resume", "stop", "delete", "history", "run-due"]),
     default="list",
+    help=t("计划任务操作，默认列出任务。", "Schedule operation. Lists tasks by default."),
 )
-@click.option("--schedule-name", help="计划任务名称")
-@click.option("--schedule-task", help="计划任务测绘需求")
-@click.option("--schedule-when", help="例如每10分钟、每天早上8点、每周一9点、明天15:00")
-@click.option("--schedule-timezone", default="Asia/Shanghai", help="IANA 任务时区")
-@click.option("--schedule-query", "schedule_queries", multiple=True, help="固定 FOFA 查询，可重复；用于跨期可比")
-@click.option("--schedule-id", help="暂停、恢复或查看历史的任务 ID")
-@click.option("--schedule-spec", type=click.Path(exists=True, dir_okay=False, path_type=Path), help="完整计划任务 JSON")
-@click.option("--export-skill", type=click.Path(path_type=Path), help="导出可导入的 .skill 包")
-@click.option("--import-skill", type=click.Path(exists=True, dir_okay=False, path_type=Path), help="仅向指定宿主导入 .skill")
-@click.option("--check-stale", is_flag=True, help="只读核对已安装 Skill 的版本和内容哈希；不一致时非零退出")
-@click.option("--list", "list_integrations", is_flag=True, help="列出 MCP 与 Skill 支持情况")
-@click.option("--uninstall", "uninstall_integration", is_flag=True, help="仅移除 FofaMap 管理的配置与文件")
-@click.option("--dry-run", is_flag=True, help="只显示将发生的集成变更")
+@click.option("--schedule-name", help=t("计划任务名称", "Scheduled task name."))
+@click.option("--schedule-task", help=t("计划任务测绘需求", "Task description."))
+@click.option(
+    "--schedule-when",
+    help=t("例如每10分钟、每天早上8点、每周一9点、明天15:00",
+           "Time or recurrence, such as every 10 minutes or Mondays at 09:00."),
+)
+@click.option("--schedule-timezone", default="Asia/Shanghai", help=t("IANA 任务时区", "IANA time zone for the task."))
+@click.option(
+    "--schedule-query", "schedule_queries", multiple=True,
+    help=t("固定 FOFA 查询，可重复；用于跨期可比",
+           "Fixed query for comparisons across runs. Repeatable."),
+)
+@click.option("--schedule-id", help=t("暂停、恢复或查看历史的任务 ID", "Task ID for pausing, resuming or viewing history."))
+@click.option(
+    "--schedule-spec", type=click.Path(exists=True, dir_okay=False, path_type=Path),
+    help=t("完整计划任务 JSON",
+           "JSON file containing the full task specification."),
+)
+@click.option("--export-skill", type=click.Path(path_type=Path), help=t("导出可导入的 .skill 包", "Export an importable .skill archive."))
+@click.option(
+    "--import-skill", type=click.Path(exists=True, dir_okay=False, path_type=Path),
+    help=t("仅向指定宿主导入 .skill",
+           "Import a .skill archive into the selected host."),
+)
+@click.option(
+    "--check-stale", is_flag=True,
+    help=t("只读核对已安装 Skill 的版本和内容哈希；不一致时非零退出",
+           "Check the installed Skill version and file hashes without changes. Exit with a nonzero code for a mismatch."),
+)
+@click.option("--list", "list_integrations", is_flag=True, help=t("列出 MCP 与 Skill 支持情况", "List MCP and Skill support."))
+@click.option(
+    "--uninstall", "uninstall_integration", is_flag=True,
+    help=t("仅移除 FofaMap 管理的配置与文件",
+           "Remove only files and settings managed by FofaMap."),
+)
+@click.option("--dry-run", is_flag=True, help=t("只显示将发生的集成变更", "Preview integration changes without applying them."))
 @click.option(
     "--server-command",
     default=None,
-    help="覆盖宿主启动 MCP 的命令；默认自动写入当前 Python 与 mcp_server.py 的绝对路径",
+    help=t("覆盖宿主启动 MCP 的命令；默认自动写入当前 Python 与 mcp_server.py 的绝对路径",
+           "Override the MCP launch command. The default uses absolute paths to this Python interpreter and mcp_server.py."),
 )
-@click.option("--project-root", type=click.Path(file_okay=False, path_type=Path), help="项目级安装时的项目根目录")
-@click.option("--force", "force_integration", is_flag=True, help="备份后替换同名、非 FofaMap 管理的 Skill/插件")
-@click.option("-init", "--init", "init_mode", is_flag=True, help="启动安全初始化向导（兼容旧用法）")
-@click.option("-ai", "--ai-query", prompt="请描述 AI 侦察需求", prompt_required=False, help="AI 智能侦察（兼容 2.0）")
-@click.option("-q", "--query", prompt="请输入 FOFA 查询语法", prompt_required=False, help="FOFA 标准查询（兼容 2.0）")
-@click.option("-hq", "--host-query", prompt="请输入 IP 或域名", prompt_required=False, help="主机聚合画像（兼容 2.0）")
-@click.option("--host-detail/--no-host-detail", default=True, help="Host 聚合是否返回端口详情（官方 detail 参数）")
-@click.option("--rule-categories", is_flag=True, help="配合 rules 列出全部分类和数量，不查询资产")
-@click.option("--rule-category", help="配合 rules 按分类筛选，例如 工业控制 / 人工智能 / OA系统")
-@click.option("--rule", help="按 FOFA 规则库名称生成 app= 查询，例如 ThinkPHP / 致远OA")
-@click.option("-cq", "--count-query", prompt="请输入统计查询语法", prompt_required=False, help="统计聚合查询（兼容 2.0）")
-@click.option("-ico", "--icon-query", prompt="请输入网站 URL", prompt_required=False, help="计算网站图标哈希并反查")
-@click.option("--icon-file", help="计算本地图标文件哈希并反查（最大 4 MiB）")
-@click.option("-bq", "--bat-query", prompt="请输入批量查询文件", prompt_required=False, help="每行一条查询语句的 TXT 文件")
-@click.option("-f", "--query-fields", help="逗号分隔的返回字段；与 --smart-fields 同时出现时以智能选择为准")
+@click.option(
+    "--project-root", type=click.Path(file_okay=False, path_type=Path),
+    help=t("项目级安装时的项目根目录",
+           "Project root for a project installation."),
+)
+@click.option(
+    "--force", "force_integration", is_flag=True,
+    help=t("备份后替换同名、非 FofaMap 管理的 Skill/插件",
+           "Back up and replace a conflicting unmanaged Skill or plugin."),
+)
+@click.option(
+    "-init", "--init", "init_mode", is_flag=True,
+    help=t("启动安全初始化向导（兼容旧用法）", "Open the setup wizard (legacy option)."),
+)
+@click.option(
+    "-ai", "--ai-query",
+    prompt=t("请描述 AI 侦察需求", "Describe the AI task"), prompt_required=False,
+    help=t("AI 智能侦察（兼容 2.0）",
+           "AI task (2.0 compatibility)."),
+)
+@click.option(
+    "-q", "--query",
+    prompt=t("请输入 FOFA 查询语句", "Enter a FOFA query"), prompt_required=False,
+    help=t("FOFA 标准查询语句（手工模式）；自然语言请用 -ai 或搭配 --ai-fields",
+           "FOFA expression for manual mode; use -ai or --ai-fields for AI interpretation."),
+)
+@click.option(
+    "-hq", "--host-query",
+    prompt=t("请输入 IP 或域名", "Enter an IP address or domain"), prompt_required=False,
+    help=t("主机聚合画像（兼容 2.0）",
+           "Host profile (2.0 compatibility)."),
+)
+@click.option(
+    "--host-detail/--no-host-detail", default=True,
+    help=t("Host 聚合是否返回端口详情（官方 detail 参数）",
+           "Include port details in the host profile."),
+)
+@click.option(
+    "--rule-categories", is_flag=True,
+    help=t("配合 rules 列出全部分类和数量，不查询资产",
+           "List rule categories and counts without requesting asset data."),
+)
+@click.option("--rule-category", help=t("配合 rules 按分类筛选，例如 工业控制 / 人工智能 / OA系统", "Filter the rule catalog by category."))
+@click.option("--rule", help=t("按 FOFA 规则库名称生成 app= 查询，例如 ThinkPHP / 致远OA", "FOFA rule name for an application query."))
+@click.option(
+    "-cq", "--count-query",
+    prompt=t("请输入统计查询语法", "Enter the statistics query"), prompt_required=False,
+    help=t("统计聚合查询（兼容 2.0）",
+           "Aggregated statistics (2.0 compatibility)."),
+)
+@click.option(
+    "-ico", "--icon-query",
+    prompt=t("请输入网站 URL", "Enter the website URL"), prompt_required=False,
+    help=t("计算网站图标哈希并反查",
+           "Website favicon lookup."),
+)
+@click.option("--icon-file", help=t("计算本地图标文件哈希并反查（最大 4 MiB）", "Local favicon file for lookup (up to 4 MiB)."))
+@click.option(
+    "-bq", "--bat-query",
+    prompt=t("请输入批量查询文件", "Enter the batch file path"), prompt_required=False,
+    help=t("每行一条查询语句的 TXT 文件",
+           "TXT file containing one query per line."),
+)
+@click.option(
+    "-f", "--query-fields",
+    help=t("逗号分隔的返回字段；与 --smart-fields 同时出现时以智能选择为准",
+           "Comma-separated output fields. --smart-fields takes precedence."),
+)
 @click.option(
     "--smart-fields/--no-smart-fields",
     default=None,
-    help="按账号等级和任务智能选择返回字段与字段数；AI 模式默认开启",
+    help=t("按账号等级和任务智能选择返回字段与字段数；AI 模式默认开启",
+           "Choose output fields based on the task and membership. On by default in AI mode."),
 )
-@click.option("-p", "--pages", type=click.IntRange(1, 10_000), default=None, help="最大查询页数")
-@click.option("--size", type=click.IntRange(1, 10_000), default=None, help="检索每页条数；统计聚合时为每个维度 Top N（官方默认 5）")
-@click.option("--max-records", type=click.IntRange(1, 1_000_000), default=None, help="本次最多返回记录数")
+@click.option(
+    "--ai-fields", is_flag=True,
+    help=t("在 -q 上显式启用 AI 工具规划，并由已配置的模型按需求和账号等级选择字段与页数",
+           "Opt -q into AI tool planning and model-selected fields and pages within membership and caps."),
+)
+@click.option(
+    "--field-intent",
+    help=t("普通搜索搭配 --ai-fields 使用，描述所需列和记录数（将发送给模型）",
+           "Describe columns and row count for --ai-fields in ordinary searches. This text goes to the model."),
+)
+@click.option("-p", "--pages", type=click.IntRange(1, 10_000), default=None, help=t("最大查询页数", "Maximum number of pages."))
+@click.option(
+    "--size", type=click.IntRange(1, 10_000), default=None,
+    help=t("检索每页条数；统计聚合时为每个维度 Top N（官方默认 5）",
+           "Rows per page, or top N entries per dimension for statistics (default 5)."),
+)
+@click.option(
+    "--max-records", type=click.IntRange(1, 1_000_000), default=None,
+    help=t("本次最多返回记录数", "Maximum total rows for this run."),
+)
 @click.option(
     "--batch-group-size",
     type=click.IntRange(1, 100),
     default=100,
     show_default=True,
-    help="批量 IP/域名每组组合成一条 OR 查询；1 表示不组合",
+    help=t("批量 IP/域名每组组合成一条 OR 查询；1 表示不组合", "Batch group size. A value of 1 disables grouping."),
 )
-@click.option("--full/--no-full", default=None, help="是否查询历史数据（默认跟随配置）")
-@click.option("--dedupe-by", help="明确的逗号分隔去重键")
-@click.option("-k", "--key-word", help="在本地结果中筛选关键词，逗号表示任一匹配；-q 与 -ai 均支持")
-@click.option("-i", "--include", help="仅保留指定状态码，例如 200,403；-q 与 -ai 均支持")
+@click.option(
+    "--full/--no-full", default=None,
+    help=t("是否查询历史数据（默认跟随配置）", "Include historical data. Defaults to the saved setting."),
+)
+@click.option("--dedupe-by", help=t("明确的逗号分隔去重键", "Comma-separated deduplication keys."))
+@click.option(
+    "-k", "--key-word",
+    help=t("在本地结果中筛选关键词，逗号表示任一匹配；-q 与 -ai 均支持",
+           "Local keyword filter for -q and -ai. Match any comma-separated term."),
+)
+@click.option(
+    "-i", "--include",
+    help=t("仅保留指定状态码，例如 200,403；-q 与 -ai 均支持", "Keep only the listed status codes in -q and -ai results."),
+)
 @click.option(
     "--check-alive/--no-check-alive",
     default=settings.fast_check.check_alive,
-    help="对结果做安全的 HTTP 存活检测；-q 与 -ai 均支持",
+    help=t("对返回目标主动发起 HTTP/TCP 连接，检查本次响应。仅限已授权范围",
+           "Actively connect over HTTP or TCP to check responses. Use only within authorized scope."),
 )
-@click.option("-o", "--outfile", help="完整结果导出路径")
-@click.option("--outdir", help="默认导出目录")
-@click.option("--export-format", type=click.Choice(["xlsx", "csv", "jsonl"]), help="导出文件格式")
-@click.option("--save/--no-save", default=True, help="自动保存完整结果（默认开启）")
-@click.option("--display-rows", type=click.IntRange(1, 500), default=100, help="每页终端展示行数（默认完整展示 100 条）")
-@click.option("--output-format", type=click.Choice(["table", "json", "jsonl"]), default="table", help="终端输出格式")
-@click.option("--json", "json_output", is_flag=True, help="等价于 --output-format json")
-@click.option("-n", "--nuclei", is_flag=True, help="查询后生成精确 Nuclei 计划并请求执行审批")
-@click.option("--scan-ai-dedupe/--no-scan-ai-dedupe", default=None, help="审批前由 AI 按任务筛选和去重候选；保留审计理由")
+@click.option("-o", "--outfile", help=t("完整结果导出路径", "File path for the full export."))
+@click.option("--outdir", help=t("默认导出目录", "Default export folder."))
+@click.option("--export-format", type=click.Choice(["xlsx", "csv", "jsonl"]), help=t("导出文件格式", "Export file format."))
+@click.option("--save/--no-save", default=True, help=t("自动保存完整结果（默认开启）", "Save all results automatically (on by default)."))
+@click.option(
+    "--display-rows",
+    type=click.IntRange(1, 100_000),
+    default=None,
+    help=t("每页终端展示行数；默认显示本页全部返回行（可显式设上限用于预览）",
+           "Terminal preview rows per page. All rows are shown by default."),
+)
+@click.option(
+    "--output-format", type=click.Choice(["table", "json", "jsonl"]), default="table",
+    help=t("终端输出格式",
+           "Terminal output format."),
+)
+@click.option("--json", "json_output", is_flag=True, help=t("等价于 --output-format json", "Equivalent to --output-format json."))
+@click.option("-n", "--nuclei", is_flag=True, help=t("查询后生成精确 Nuclei 计划并请求执行审批", "Prepare a Nuclei plan for approval."))
+@click.option(
+    "--scan-ai-dedupe/--no-scan-ai-dedupe", default=None,
+    help=t("审批前由 AI 按任务筛选和去重候选；保留审计理由",
+           "AI review and deduplication before approval, with an audit trail."),
+)
 @click.option(
     "--nuclei-id",
     "nuclei_ids",
     multiple=True,
-    help="覆盖 AI 方案的 Nuclei 模板 ID，可重复；输入 all 使用全部已安装模板",
+    help=t("覆盖 AI 方案的 Nuclei 模板 ID，可重复；输入 all 使用全部已安装模板",
+           "Nuclei template IDs for approval. Repeatable. The value all includes every installed template."),
 )
 @click.option(
     "--nuclei-protocol",
     "nuclei_protocols",
     multiple=True,
     type=click.Choice(["http", "tcp", "dns", "ssl", "headless", "websocket", "whois", "javascript", "code", "file"]),
-    help="Nuclei 模板协议，可重复；非 Web 目标保留真实端口",
+    help=t("Nuclei 模板协议，可重复；非 Web 目标保留真实端口", "Nuclei template protocol for approval. Repeatable."),
 )
-@click.option("--nuclei-headless", is_flag=True, help="在审批方案中启用 Headless 模板")
-@click.option("--nuclei-code", is_flag=True, help="在审批方案中启用可信 Code 模板")
-@click.option("--nuclei-file", is_flag=True, help="在审批方案中启用 File 模板")
-@click.option("--nuclei-oast", is_flag=True, help="在审批方案中启用 OAST 外带交互")
-@click.option("--severity", help="Nuclei 严重级别，例如 medium,high,critical；输入 all 使用全部级别")
-@click.option("--scan-max-targets", type=click.IntRange(1, 10_000), default=200, help="单次审批最多扫描目标数")
+@click.option(
+    "--nuclei-headless", is_flag=True,
+    help=t("在审批方案中启用 Headless 模板", "Include headless templates in the approval request."),
+)
+@click.option(
+    "--nuclei-code", is_flag=True,
+    help=t("在审批方案中启用可信 Code 模板", "Include trusted code templates in the approval request."),
+)
+@click.option("--nuclei-file", is_flag=True, help=t("在审批方案中启用 File 模板", "Include file templates in the approval request."))
+@click.option("--nuclei-oast", is_flag=True, help=t("在审批方案中启用 OAST 外带交互", "Include OAST interactions in the approval request."))
+@click.option(
+    "--severity",
+    help=t("Nuclei 严重级别，例如 medium,high,critical；输入 all 使用全部级别",
+           "Severity levels for approval. The value all includes every level."),
+)
+@click.option(
+    "--scan-max-targets", type=click.IntRange(1, 10_000), default=200,
+    help=t("单次审批最多扫描目标数", "Maximum targets per approval."),
+)
 @click.option(
     "--deepseek-search/--no-deepseek-search",
     default=None,
-    help="本次是否调用 DeepSeek Search。默认跟随配置里的 search_enabled。",
+    help=t("是否允许本次 AI 任务联网搜索。默认沿用模型设置，公告检索可能额外计费。",
+           "Allow web search for this AI task. Defaults to the model setting. Advisory lookups may cost extra."),
 )
-@click.option("--report/--no-report", default=True, help="AI 模式自动生成 Markdown 报告")
-@click.option("--report-file", help="AI Markdown 报告路径")
+@click.option(
+    "--report/--no-report", default=True,
+    help=t("自动生成报告：AI/宿主/统计/主机模式生成 Markdown、HTML，统计聚合与主机画像另生成 Excel",
+           "Generate Markdown and HTML reports. Statistics and host profiles also include Excel."),
+)
+@click.option(
+    "--report-file",
+    help=t("报告路径，支持 .md、.html 和 .htm；统计聚合与主机画像同时生成同名 Excel",
+           "Report path (.md, .html or .htm). Statistics and host profiles also produce an Excel workbook."),
+)
 @click.option(
     "--report-lang",
     type=click.Choice(["zh", "en", "both"]),
     default=None,
-    help="HTML 报告语言。不传则跟随配置里的界面语言，默认中文；both 表示中英各一份。",
+    help=t("HTML 报告语言。不传则跟随配置里的界面语言，默认中文；both 表示中英各一份。",
+           "Report language. Defaults to the interface language. Choose both for Chinese and English HTML editions."),
 )
-@click.option("-batch", "--batch", is_flag=True, help="兼容 2.0 无人值守标记（不会跳过扫描审批）")
-@click.option("--update", is_flag=True, help="从 GitHub 检查并安装最新版 FofaMap，保留配置与报告")
-@click.option("-up", "--update-nuclei", is_flag=True, help="更新 Nuclei 与模板")
+@click.option(
+    "-batch", "--batch", is_flag=True,
+    help=t("兼容 2.0 无人值守标记（不会跳过扫描审批）",
+           "Legacy unattended mode. Scan approval is still required."),
+)
+@click.option(
+    "--update", is_flag=True,
+    help=t("从 GitHub 检查并安装最新版 FofaMap，保留配置与报告",
+           "Check GitHub for updates and install the latest FofaMap release while keeping settings and reports."),
+)
+@click.option("-up", "--update-nuclei", is_flag=True, help=t("更新 Nuclei 与模板", "Update Nuclei and its templates."))
+@click.option(
+    "--configure", is_flag=True,
+    help=t("fofamap models --configure 直接配置模型并读取最新目录",
+           "Open model setup and refresh the catalog with fofamap models --configure."),
+)
 @click.option("--setup-if-needed", is_flag=True, hidden=True)
-@click.option("--setup", is_flag=True, help="打开账号与模型配置引导，保存后立即验证")
+@click.option(
+    "--setup", is_flag=True,
+    help=t("打开账号与模型配置引导，保存后立即验证", "Open account and model setup and verify the saved settings."),
+)
 def main(**options: Any) -> None:
     """FOFA 资产检索、导出、MCP 与多模型智能体。无参数启动交互式向导。"""
-    from utils.stdio import configure_windows_stdio
-
-    configure_windows_stdio()
     set_language(settings.system.language)
     context = click.get_current_context()
     from click.core import ParameterSource
 
     options["_explicit_check_alive"] = context.get_parameter_source("check_alive") == ParameterSource.COMMANDLINE
+    if options.get("ai_fields") and (options.get("query_fields") or options.get("smart_fields") is False):
+        raise click.UsageError(t("--ai-fields 与 -f 或 --no-smart-fields 不能同时使用",
+                                 "Use --ai-fields without -f or --no-smart-fields."))
+    if options.get("field_intent") and (not options.get("ai_fields") or options.get("ai_query")):
+        raise click.UsageError(t("普通搜索请用 --ai-fields 搭配 --field-intent，AI 任务直接使用需求描述",
+                                 "Use --field-intent with --ai-fields for ordinary searches. AI tasks use their own description."))
     report_language_explicit = options.get("report_lang") is not None
     if options.get("report_lang") not in {"zh", "en", "both"}:
         options["report_lang"] = "en" if settings.system.language == "en" else "zh"
@@ -3118,18 +3210,27 @@ def main(**options: Any) -> None:
     from utils.onboarding import setup as guided_setup
     from utils.self_update import update_cli as update_application
 
+    def guided_credentials() -> int:
+        return _edit_credentials(guided=True)
+
     settings_handlers = {
         "init": _interactive_init,
         "credentials": _edit_credentials,
         "provider": _edit_provider,
-        "preferences": _edit_preferences,
+        "query_defaults": _edit_query_defaults,
+        "export_defaults": _edit_export_defaults,
+        "check_defaults": _edit_check_defaults,
         "language": _edit_language,
         "field_preferences": _edit_field_preferences,
-        "setup": lambda: 0 if guided_setup(_edit_credentials, _edit_provider, force=True) else 130,
+        "setup": lambda: 0 if guided_setup(guided_credentials, _edit_provider, force=True) else 130,
         "update_app": lambda: update_application(machine=False),
         "update_nuclei": lambda: asyncio.run(_main_async(**{**options, "cmd": None, "update_nuclei": True})),
     }
     interactive = not machine and can_prompt()
+    if options.pop("configure", False):
+        if not interactive or options.get("cmd") != "models":
+            raise click.UsageError(t("请在交互终端执行 fofamap models --configure", "Run fofamap models --configure in a terminal"))
+        raise SystemExit(_edit_provider())
     options["_interactive_recovery"] = interactive
     account_checked = False
     model_checked = False
@@ -3151,36 +3252,30 @@ def main(**options: Any) -> None:
                 return
             from utils.onboarding import setup
 
-            if not setup(_edit_credentials, _edit_provider, force=bool(options.get("setup"))):
+            if not setup(guided_credentials, _edit_provider, force=bool(options.get("setup"))):
                 raise SystemExit(130)
             return
-        while True:
-            needs_account = (
-                not _has_task(options)
-                or options.get("cmd") == "account"
-                or any(
-                    options.get(key) for key in ("query", "host_query", "count_query", "ai_query", "icon_query", "icon_file", "bat_query")
-                )
-            )
-            if interactive and needs_account and not account_checked:
-                from utils.onboarding import ensure_account, ensure_model, first_run, setup
+        navigation = Navigation()
+        if interactive and not _has_task(options) and not settings.fofa.api_key:
+            from utils.onboarding import first_run
 
-                initial = first_run()
-                if not _has_task(options):
-                    if not setup(_edit_credentials, _edit_provider):
-                        raise SystemExit(130)
-                    model_checked = True
-                else:
-                    if not ensure_account(_edit_credentials, configure_first=initial):
-                        raise SystemExit(130) from None
-                    if initial or options.get("ai_query"):
-                        if not ensure_model(_edit_provider, first_run=initial, required=bool(options.get("ai_query"))):
-                            raise SystemExit(130)
-                        model_checked = True
+            # Offer onboarding once. Local menus remain available if the user cancels.
+            if first_run() and guided_setup(guided_credentials, _edit_provider):
                 account_checked = True
+                model_checked = bool(settings.routing.planner or settings.routing.default)
+        menu_defaults = options
+        while True:
             if not _has_task(options):
-                draft_options = dict(options)
-                wizard_options = _wizard(draft_options)
+                # Discard cancelled form values, but pick up preferences saved during this session.
+                if not report_language_explicit:
+                    options["report_lang"] = language()
+                if full_from_cli is None:
+                    options["full"] = settings.search.full
+                if not explicit_alive:
+                    options["check_alive"] = settings.fast_check.check_alive
+                menu_defaults = options
+                draft_options = dict(menu_defaults)
+                wizard_options = _wizard(draft_options, navigation)
                 if wizard_options is None:
                     if draft_options.pop("_wizard_choice_made", False):
                         continue
@@ -3189,38 +3284,65 @@ def main(**options: Any) -> None:
                 options.pop("_wizard_choice_made", None)
                 options["_from_wizard"] = True
             action = options.get("cmd")
+            from_menu = options.get("_from_wizard", False)
+            advisory_only = advisory_only_request(str(options.get("ai_query") or ""))
+            needs_account = action == "account" or any(
+                options.get(key) for key in ("query", "host_query", "count_query", "icon_query", "icon_file", "bat_query")
+            ) or (options.get("ai_query") and not advisory_only)
+            # Configured wizard tasks check their account as part of execution.
+            # Opening preferences and viewing local documentation require no live account.
+            if interactive and needs_account and not account_checked and (not from_menu or not settings.fofa.api_key):
+                from utils.onboarding import ensure_account, ensure_model, first_run
+
+                initial = first_run()
+                if not ensure_account(_edit_credentials, configure_first=initial):
+                    if from_menu:
+                        options = menu_defaults
+                        continue
+                    raise SystemExit(130)
+                account_checked = True
+                if initial and not from_menu:
+                    if not ensure_model(_edit_provider, first_run=True, required=bool(options.get("ai_query"))):
+                        raise SystemExit(130)
+                    model_checked = True
             if (
                 interactive
-                and options.get("ai_query")
+                and (options.get("ai_query") or options.get("query") and options.get("ai_fields"))
+                and not advisory_only
                 and (not model_checked or not (settings.routing.planner or settings.routing.default))
             ):
                 from utils.onboarding import ensure_model
 
                 if not ensure_model(_edit_provider, required=True):
+                    if from_menu:
+                        options = menu_defaults
+                        continue
                     raise SystemExit(130)
                 model_checked = True
             if not machine and action == "schedule" and options.get("schedule_action") == "menu":
                 from utils.schedule_ui import schedule_menu
 
-                schedule_menu()
-                options["cmd"] = None
-                options["schedule_action"] = "list"
+                schedule_menu(from_menu=from_menu)
+                if not from_menu:
+                    return
+                options = menu_defaults
                 continue
             # questionary/prompt_toolkit manages its own event loop. Running the
             # init wizard inside asyncio.run() causes a nested-loop RuntimeError.
             if not machine and action in _SETTINGS_ACTIONS:
-                code = settings_handlers[action]()
-                if action == "init" and not options.get("_from_wizard"):
+                try:
+                    code = settings_handlers[action]()
+                except click.Abort:
+                    if not from_menu:
+                        raise
+                    code = 130
+                if not from_menu:
                     raise SystemExit(code)
-                options["cmd"] = None
-                account_checked = action not in {"credentials", "init", "setup"} and account_checked
-                model_checked = action not in {"provider", "init", "setup"} and model_checked
-                if not report_language_explicit:
-                    options["report_lang"] = language()
-                if full_from_cli is None:
-                    options["full"] = settings.search.full
-                if not explicit_alive:
-                    options["check_alive"] = settings.fast_check.check_alive
+                if action in {"credentials", "init", "setup"}:
+                    account_checked = False
+                if action in {"provider", "init", "setup"}:
+                    model_checked = False
+                options = menu_defaults
                 continue
             from providers.base import ProviderError
 
@@ -3229,12 +3351,23 @@ def main(**options: Any) -> None:
             except FofaError as exc:
                 from core.models import FofaErrorCode
 
+                if from_menu and action == "account":
+                    if exc.code == FofaErrorCode.AUTH_FAILED:
+                        notice = t("账号验证失败，请在设置中修改账号与密钥。", "Verification failed. Choose Edit account in Settings.")
+                    else:
+                        notice = t("暂时无法读取账号状态，请稍后再试。", "Account status is temporarily unavailable. Try again later.")
+                    console.print(notice, style="yellow")
+                    options = menu_defaults
+                    continue
                 if not interactive or exc.code != FofaErrorCode.AUTH_FAILED:
                     raise
                 from utils.onboarding import ensure_account
 
                 console.print(t("FOFA 账号已失效，进入配置。", "FOFA credentials expired. Opening setup."))
                 if _edit_credentials() == 130 or not ensure_account(_edit_credentials):
+                    if from_menu:
+                        options = menu_defaults
+                        continue
                     raise SystemExit(130) from None
                 account_checked = True
                 continue
@@ -3250,23 +3383,14 @@ def main(**options: Any) -> None:
 
                 console.print(t("模型无法使用，进入模型配置。", "The model is unavailable. Opening model setup."))
                 if _edit_provider() == 130 or not ensure_model(_edit_provider, required=True):
+                    if from_menu:
+                        options = menu_defaults
+                        continue
                     raise SystemExit(130) from None
                 model_checked = True
                 continue
-            if code == 130 and options.get("_from_wizard"):
-                for key in (
-                    "cmd",
-                    "query",
-                    "host_query",
-                    "count_query",
-                    "ai_query",
-                    "icon_query",
-                    "icon_file",
-                    "bat_query",
-                    "update",
-                    "update_nuclei",
-                ):
-                    options[key] = None
+            if from_menu and (code == 130 or action in READ_ONLY):
+                options = menu_defaults
                 continue
             break
     except FofaError as exc:
@@ -3277,7 +3401,7 @@ def main(**options: Any) -> None:
         raise SystemExit(2) from exc
     except KeyboardInterrupt:
         if not machine:
-            console.print("\n[yellow]操作已取消。[/]")
+            console.print(t("\n操作已取消。", "\nOperation cancelled."), style="yellow")
         raise SystemExit(130) from None
     raise SystemExit(code)
 

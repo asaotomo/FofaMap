@@ -19,6 +19,7 @@ from sqlalchemy.exc import OperationalError
 
 from core.agent import AgentRun, _asset_identity, validate_query
 from core.liveness import indexed_values
+from core.public_data import public_agent_error
 from service.store import JobStore
 from utils.datetime_compat import parse_iso_datetime
 
@@ -42,7 +43,10 @@ class Timing(BaseModel):
 
     @model_validator(mode="after")
     def valid(self):
-        ZoneInfo(self.timezone)
+        try:
+            ZoneInfo(self.timezone)
+        except Exception as exc:
+            raise ValueError(f"无效的 IANA 时区：{self.timezone}") from exc
         if self.recurrence == "once" and self.run_at is None:
             raise ValueError("One-time schedules require an exact run_at")
         if self.recurrence == "interval" and self.interval_minutes is None:
@@ -58,8 +62,11 @@ class Timing(BaseModel):
             step = timedelta(minutes=self.interval_minutes)
             anchor = self.anchor_at.astimezone(UTC) if self.anchor_at else now.astimezone(UTC)
             # Preserve the requested cadence; a long run skips missed slots without accumulating drift.
+            # A future anchor is itself the first due time (do not skip it to anchor + step).
+            if anchor > now.astimezone(UTC):
+                return anchor
             elapsed = now.astimezone(UTC) - anchor
-            return anchor + step * max(1, elapsed // step + 1)
+            return anchor + step * (elapsed // step + 1)
         if self.recurrence == "once":
             at = self.run_at
             if at.tzinfo is None:
@@ -94,8 +101,10 @@ def interval_from_text(value: str, *, zone: str = "Asia/Shanghai") -> Timing | N
     match = re.search(r"(?:每隔?|间隔)\s*(\d+|[一二两三四五六七八九十百千]+)\s*(分钟|小时|分(?!钟)|天)", value)
     english = re.search(r"\bevery\s+(\d+)\s*(minutes?|mins?|hours?|hrs?|days?)\b", value, re.I)
     if not match and not english:
-        if re.search(r"每分钟|每隔一分钟", value):
+        if re.search(r"每分钟|每隔?一分钟|\bevery\s+minute\b", value, re.I):
             return Timing(recurrence="interval", timezone=zone, interval_minutes=1)
+        if re.search(r"每半(?:个)?小时|\bevery\s+half\s+hour\b|\bhalf[- ]hourly\b", value, re.I):
+            return Timing(recurrence="interval", timezone=zone, interval_minutes=30)
         return None
     token, unit = (match[1], match[2]) if match else (english[1], english[2].lower())
     if token.isdigit():
@@ -141,7 +150,7 @@ def parse_when(value: str, *, zone: str = "Asia/Shanghai", now: datetime | None 
         if re.search(r"凌晨|早上|上午|(?i:am)", value) and hour == 12:
             hour = 0
     elif re.search(r"每小时|hourly|every hour", value, re.I):
-        offset = re.search(r"每小时\s*(\d{1,2})分", value)
+        offset = re.search(r"每小时[^\d]{0,4}(\d{1,2})分", value)
         hour, minute = 0, int(offset[1]) if offset else 0
     else:
         try:
@@ -317,9 +326,23 @@ class ScheduleStore:
             raise KeyError(identifier)
         result = dict(row)
         result["spec"] = json.loads(result["spec"])
-        result["control_status"] = (
-            "deleted" if result["deleted_at"] else "stopped" if result["stop_requested"] else "active" if result["enabled"] else "paused"
-        )
+        once = (result["spec"].get("timing") or {}).get("recurrence") == "once"
+        if result["deleted_at"]:
+            control_status = "deleted"
+        elif result["stop_requested"]:
+            control_status = "stopped"
+        elif result["enabled"]:
+            control_status = "active"
+        elif once and not result["next_run"]:
+            with self.engine.connect() as c:
+                last_run = c.execute(
+                    text("SELECT status FROM fofamap_schedule_runs WHERE schedule_id=:id ORDER BY started_at DESC LIMIT 1"),
+                    {"id": identifier},
+                ).scalar()
+            control_status = last_run if last_run in {"completed", "failed", "cancelled"} else "paused"
+        else:
+            control_status = "paused"
+        result["control_status"] = control_status
         return result
 
     def list(self, *, include_deleted: bool = False) -> list[dict]:
@@ -425,8 +448,22 @@ class ScheduleStore:
         result = []
         for row in rows:
             item = dict(row)
-            if item["result"]:
-                item["result"] = json.loads(item["result"])
+            # A damaged historical payload must not prevent loading the other runs.
+            # Keep its identity and status visible without rewriting the database.
+            try:
+                payload = json.loads(item["result"]) if item["result"] else None
+            except json.JSONDecodeError:
+                payload = None
+            if item["finished_at"]:
+                try:
+                    parse_iso_datetime(item["finished_at"])
+                except ValueError:
+                    item["finished_at"] = None
+            if not isinstance(payload, dict) or not item["finished_at"]:
+                payload = None
+            elif "count" in payload and (type(payload["count"]) is not int or payload["count"] < 0):
+                payload = None
+            item["result"] = payload
             result.append(item)
         return result
 
@@ -443,8 +480,20 @@ class ScheduleStore:
                 raise ScheduleInactiveError("任务已暂停、停止或删除，本轮不再启动")
         return run_id
 
-    def finish_run(self, item: dict, run_id: str, result: dict | None, error: str | None = None, *, cancelled: bool = False):
+    def finish_run(
+        self, item: dict, run_id: str, result: dict | None, error: str | dict | None = None, *, cancelled: bool = False,
+    ) -> str | None:
+        """Return the same public failure message used for history. Never persist exception text."""
         request = ScheduleRequest.model_validate(item["spec"])
+        english = request.language == "en"
+        message = None
+        if cancelled:
+            message = "Run cancelled. No snapshot was saved." if english else "本轮已取消，未保存快照。"
+        elif error is not None or result is None:
+            code = public_agent_error(error)["code"] if isinstance(error, dict) else "schedule_error"
+            message = f"Scheduled run failed ({code})." if english else f"定时任务执行失败（{code}）。"
+        if message is not None:
+            result = None
         # Freeze the first successful query portfolio for comparable recurring measurements.
         if result and not request.queries:
             request.queries = result.get("queries", [])
@@ -454,10 +503,10 @@ class ScheduleStore:
                 text("UPDATE fofamap_schedule_runs SET status=:status,finished_at=:at,result=:result,error=:error WHERE id=:id"),
                 {
                     "id": run_id,
-                    "status": "cancelled" if cancelled else "failed" if error else "completed",
+                    "status": "cancelled" if cancelled else "failed" if message is not None else "completed",
                     "at": datetime.now(UTC).isoformat(),
-                    "result": json.dumps(result, ensure_ascii=False) if result else None,
-                    "error": error,
+                    "result": json.dumps(result, ensure_ascii=False) if result is not None else None,
+                    "error": message,
                 },
             )
             c.execute(
@@ -473,6 +522,7 @@ class ScheduleStore:
                     "enabled": int(due is not None),
                 },
             )
+        return message
 
 
 def append_change_report(markdown: Path, delta: dict, trend: list[dict], language: str = "zh") -> None:
@@ -487,10 +537,16 @@ def append_change_report(markdown: Path, delta: dict, trend: list[dict], languag
             if delta["comparable"]
             else "范围变化或取回不完整：只能比较快照差异，不能认定资产真实新增或消失。"
         )
-    lines = [f"\n## {heading}\n", note, "\n| Time | Count |\n|---|---:|"]
+    labels = [
+        ("added", "Added" if english else "新增"),
+        ("removed", "Removed" if english else "减少"),
+        ("changed", "Changed" if english else "变化"),
+    ]
+    headings = "| Time | Count |" if english else "| 时间 | 记录数 |"
+    lines = [f"\n## {heading}\n", note, f"\n{headings}\n|---|---:|"]
     for point in trend:
         lines.append(f"| {point['at']} | {point['count']} |")
-    for key, label in [("added", "新增 / Added"), ("removed", "减少 / Removed"), ("changed", "变化 / Changed")]:
+    for key, label in labels:
         lines.extend(
             [
                 f"\n### {label} ({len(delta[key])})\n",
@@ -505,14 +561,16 @@ def append_change_report(markdown: Path, delta: dict, trend: list[dict], languag
     bars = "".join(
         f'<div class="bar-row"><span>{html.escape(point["at"])}</span>'
         f'<div class="bar-track"><span class="bar-fill" '
-        f'style="width:{point["count"] / maximum * 100:.2f}%;background:#0071e3"></span></div>'
+        f'style="width:{point["count"] / maximum * 100:.2f}%;background:var(--blue)"></span></div>'
         f"<strong>{point['count']}</strong></div>"
         for point in trend
     )
     from core.html_report import _table_block
 
+    columns = ("Host / IP", "Port", "Protocol", "Detail") if english else ("主机 / IP", "端口", "协议", "明细")
+    headers = "".join(f"<th>{name}</th>" for name in columns)
     blocks = []
-    for key, label in [("added", "新增 / Added"), ("removed", "减少 / Removed"), ("changed", "变化 / Changed")]:
+    for key, label in labels:
         rows = []
         for change in delta[key][:200]:
             asset = change.get("after", change)
@@ -524,7 +582,7 @@ def append_change_report(markdown: Path, delta: dict, trend: list[dict], languag
             ]
             rows.append("<tr>" + "".join(f"<td>{html.escape(str(cell))}</td>" for cell in cells) + "</tr>")
         table = (
-            "<table><thead><tr><th>Host / IP</th><th>Port</th><th>Protocol</th><th>Detail</th></tr></thead>"
+            f"<table><thead><tr>{headers}</tr></thead>"
             + "<tbody>"
             + "".join(rows)
             + "</tbody></table>"
@@ -542,11 +600,24 @@ def append_change_report(markdown: Path, delta: dict, trend: list[dict], languag
                 else "<p>—</p>"
             )
         )
-    detail = "".join(blocks) + '<p><a href="report.json">完整变化数据 / Full change data (JSON)</a></p>'
-    section = f'<section id="changes"><h2>{heading}</h2><p>{html.escape(note)}</p>{bars}{detail}</section>'
+    link = "Full change data (JSON)" if english else "完整变化数据（JSON）"
+    cap = ""
+    if any(len(delta[key]) > 200 for key, _ in labels):
+        limit_note = (
+            "Each table and its CSV contain up to 200 rows. See JSON for the full list."
+            if english else "各变化表及其 CSV 最多显示 200 条。完整清单请查看 JSON。"
+        )
+        cap = f'<p class="fine">{limit_note}</p>'
+    detail = "".join(blocks) + f'<p><a href="report.json">{link}</a></p>'
+    section = (
+        f'<section id="changes"><div class="section-head"><h2>{heading}</h2><p>{html.escape(note)}</p></div>'
+        f'<div class="chart">{bars}</div>{cap}{detail}</section>'
+    )
     html_path = markdown.with_suffix(".html")
     page = html_path.read_text(encoding="utf-8")
-    html_path.write_text(page.replace("</main>", section + "</main>"), encoding="utf-8")
+    chapter = "Changes" if english else "变化"
+    page = page.replace("</nav>", f'<a href="#changes">{chapter}</a></nav>', 1)
+    html_path.write_text(page.replace("</main>", section + "</main>", 1), encoding="utf-8")
 
 
 def write_schedule_index(store: ScheduleStore, root: Path) -> Path:

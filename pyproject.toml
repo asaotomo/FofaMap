@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "fofamap"
-version = "2.0.2"
+version = "2.0.3"
 description = "FOFA API, MCP 2.0 and vendor-neutral workflow agent"
 readme = "README.md"
 requires-python = ">=3.10"
@@ -41,9 +41,15 @@ fofamap-api = "service.api:main"
 fofamap-mcp = "mcp_server:run_server"
 fofamap-scheduler = "service.scheduler:main"
 
+[tool.hatch.build]
+exclude = ["**/__pycache__", "**/*.py[cod]", "**/*.log", "**/*.sqlite*", "**/*.db", "**/*.db-*", "**/*.bak*", "**/*.jsonl", "**/.env*", "**/settings.yaml*", "**/.DS_Store"]
+
 [tool.hatch.build.targets.wheel]
-only-include = ["config", "core", "providers", "service", "utils", "fofamap.py", "mcp_server.py", "agent-kit"]
+only-include = ["config/__init__.py", "config/settings.example.yaml", "core", "providers", "service", "utils", "fofamap.py", "mcp_server.py", "agent-kit"]
 dev-mode-dirs = ["."]
+
+[tool.hatch.build.targets.sdist]
+only-include = ["pyproject.toml", "README.md", "README_EN.md", "LICENSE", "config/__init__.py", "config/settings.example.yaml", "core", "providers", "service", "utils", "fofamap.py", "mcp_server.py", "agent-kit"]
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
@@ -58,4 +64,5 @@ line-length = 140
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "B", "UP", "S"]
-ignore = ["S101", "S311"]
+# Bilingual UI text and embedded report assets may exceed the preferred width.
+ignore = ["E501", "S101", "S311"]

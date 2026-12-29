@@ -13,6 +13,26 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 
 
+def ready() -> bool:
+    """Cheap local launch check. Do not import settings, load secrets or contact providers."""
+    import importlib.util
+    import sysconfig
+
+    if sys.prefix == sys.base_prefix or Path(sys.prefix).resolve() != (ROOT / ".venv").resolve():
+        return False
+    if sys.platform == "win32" and sysconfig.get_platform().lower() != "win-amd64":
+        return False
+    sys.path.insert(0, str(ROOT))
+    from core.version import VERSION
+
+    try:
+        if importlib.metadata.version("fofamap") != VERSION:
+            return False
+    except importlib.metadata.PackageNotFoundError:
+        return False
+    return all(importlib.util.find_spec(name) for name in ("rich_click", "pydantic", "yaml", "questionary", "mcp", "httpx"))
+
+
 def main() -> None:
     sys.path.insert(0, str(ROOT))
     from core.version import BUILD_DATE, VERSION
@@ -60,4 +80,6 @@ def main() -> None:
 
 
 if __name__ == "__main__":
+    if sys.argv[1:] == ["--ready"]:
+        raise SystemExit(0 if ready() else 1)
     main()

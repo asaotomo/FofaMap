@@ -123,7 +123,7 @@ async def mcp_demo(folder, language):
                 },
             }
         )
-        console.print("Full tool catalogue: use fofa_fields / fofa_syntax / nuclei_guide or the README tool table.")
+        console.print("See the MCP tool directory in docs/USER_GUIDE_EN.md or docs/USER_GUIDE.md.")
         (folder / "mcp-result.json").write_text(json.dumps(data, ensure_ascii=False, indent=2))
 
 

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 from zoneinfo import ZoneInfo
@@ -15,11 +16,13 @@ from rich.table import Table
 from config import settings
 from core.liveness import resolve_liveness
 from core.schedules import ScheduleRequest, Timing, parse_when, timing_label, write_schedule_index
+from service.paths import output_root
 from service.scheduler import schedule_store
 from utils import prompts as questionary
-from utils.cli_ui import console, section
+from utils.cli_ui import console
 from utils.datetime_compat import parse_iso_datetime
 from utils.i18n import t
+from utils.menus import choose_menu
 
 
 class CancelForm(Exception):
@@ -27,7 +30,17 @@ class CancelForm(Exception):
 
 
 def _state_label(value: str) -> str:
-    return {"active": t("启用", "Active"), "paused": t("暂停", "Paused"), "stopped": t("停止", "Stopped")}.get(value, value)
+    return {
+        "active": t("启用", "Active"), "paused": t("暂停", "Paused"), "stopped": t("停止", "Stopped"),
+        "completed": t("已完成", "Completed"), "failed": t("失败", "Failed"), "cancelled": t("已取消", "Cancelled"),
+    }.get(value, value)
+
+
+def _run_state_label(value: str) -> str:
+    return {
+        "running": t("执行中", "Running"), "completed": t("已完成", "Completed"),
+        "failed": t("失败", "Failed"), "cancelled": t("已取消", "Cancelled"),
+    }.get(value, value)
 
 
 def _ask(prompt):
@@ -68,7 +81,10 @@ def _timing(current: ScheduleRequest | None = None) -> Timing:
         )
     )
     zone = _text(t("任务时区（IANA）：", "Task timezone (IANA):"), current.timing.timezone if current else "Asia/Shanghai")
-    ZoneInfo(zone)
+    try:
+        ZoneInfo(zone)
+    except Exception as exc:
+        raise ValueError(t(f"无效的 IANA 时区：{zone}", f"Invalid IANA timezone: {zone}")) from exc
     if mode == "natural":
         return parse_when(_text(t("执行时间描述：", "Time description:")), zone=zone)
     if mode == "once":
@@ -215,7 +231,9 @@ def _preview(request: ScheduleRequest) -> None:
 
 
 def _manual(current: ScheduleRequest | None = None) -> ScheduleRequest | None:
-    data = current.model_dump(mode="json") if current else {}
+    data = current.model_dump(mode="json") if current else {
+        "language": "en" if t("zh", "en") == "en" else "zh",
+    }
     if current is None:
         data["name"] = _text(t("任务名称：", "Task name:"))
         _content(data)
@@ -236,6 +254,7 @@ def _manual(current: ScheduleRequest | None = None) -> ScheduleRequest | None:
                     Choice(t("设置存活检测", "Liveness settings"), "alive"),
                     Choice(t("取消，返回计划任务菜单", "Cancel and return"), "cancel"),
                 ],
+                show_back=False,
             )
         )
         if action == "save":
@@ -313,41 +332,51 @@ def _listing(store) -> None:
             due,
         )
     console.print(table)
-    worker = store.worker_status()["worker_recently_seen"]
-    console.print(
-        t("后台调度：", "Scheduler: ")
-        + (
-            t("最近有心跳", "recent heartbeat")
-            if worker
-            else t("未检测到心跳；请启动后台调度服务", "no heartbeat; start the scheduler service")
+    status = store.worker_status()
+    if status["worker_recently_seen"]:
+        stamp = status.get("heartbeat_local")
+        console.print(
+            t("后台调度：最近有心跳", "Scheduler: recent heartbeat")
+            + (f" · {stamp}" if stamp else "")
         )
-    )
+    else:
+        message = t(
+            "后台调度：未检测到活跃心跳；可在本菜单选择 9 在本机启动，或运行 fofamap-scheduler --interval 30。",
+            "Scheduler: no recent heartbeat; choose 9 in this menu to start it locally, or run fofamap-scheduler --interval 30.",
+        )
+        if status.get("heartbeat_local"):
+            message += t(f"（最近心跳：{status['heartbeat_local']}，已过期）", f" (last heartbeat: {status['heartbeat_local']}, stale)")
+        console.print(message)
 
 
-def schedule_menu() -> None:
+def schedule_menu(*, from_menu: bool = True) -> None:
     store = schedule_store()
-    root = Path(settings.system.output_dir).resolve() / "schedules"
-    section(t("计划任务管理", "Schedule manager"), t("AI 或手动设置 · 历史报告保留", "AI or manual settings · history retained"))
-    choices = [
-        Choice(t("1. AI 创建计划任务", "1. Create with AI"), "ai"),
-        Choice(t("2. 手动创建计划任务", "2. Create manually"), "manual"),
-        Choice(t("3. 修改任务内容 / 时间 / 频率", "3. Edit task / time / frequency"), "edit"),
-        Choice(t("4. 暂停后续执行（当前轮继续）", "4. Pause future runs (current run continues)"), "pause"),
-        Choice(t("5. 恢复任务", "5. Resume schedule"), "resume"),
-        Choice(t("6. 停止任务（取消当前轮并禁用后续）", "6. Stop task (cancel current and future runs)"), "stop"),
-        Choice(t("7. 查看执行历史", "7. Execution history"), "history"),
-        Choice(t("8. 打开报告总目录", "8. Open report index"), "reports"),
-        Choice(t("9. 启动本机后台调度", "9. Start local background scheduler"), "worker"),
-        Choice(t("10. 删除计划任务（保留历史报告）", "10. Delete schedule (keep report archive)"), "delete"),
-        Choice(t("0. 返回主菜单", "0. Back to main menu"), "back"),
+    root = output_root() / "schedules"
+    rows = [
+        ("", t("新建与编辑", "Create and edit"), ""),
+        ("ai", t("AI 创建", "Create with AI"), t("描述任务与时间", "Describe a task and time")),
+        ("manual", t("手动创建", "Create manually"), t("逐项设置", "Set each option")),
+        ("edit", t("修改任务", "Edit schedule"), t("内容、时间与频率", "Task, time and frequency")),
+        ("", t("执行控制", "Run controls"), ""),
+        ("pause", t("暂停后续执行", "Pause future runs"), t("当前轮继续", "Current run continues")),
+        ("resume", t("恢复任务", "Resume schedule"), t("按计划继续执行", "Restore scheduled runs")),
+        ("stop", t("停止任务", "Stop schedule"), t("取消当前轮及后续执行", "Cancel current and future runs")),
+        ("", t("记录与管理", "History and admin"), ""),
+        ("history", t("执行历史", "Run history"), t("按任务查看", "Review a task's runs")),
+        ("reports", t("报告总目录", "Report index"), t("在浏览器中打开", "Open in browser")),
+        ("worker", t("启动后台调度", "Start scheduler"), t("在本机运行", "Run on this machine")),
+        ("delete", t("删除任务", "Delete schedule"), t("保留历史报告", "Keep archived reports")),
     ]
+    focus = None
     while True:
         _listing(store)
-        action = None
+        action = choose_menu(
+            t("计划任务", "Schedules"), rows, console.width, parent_title=t("主菜单", "Main menu") if from_menu else None, default=focus
+        )
+        if action in (None, "back", "exit"):
+            return
+        focus = action
         try:
-            action = _ask(questionary.select(t("计划任务操作：", "Schedule action:"), choices=choices))
-            if action == "back":
-                return
             if action in {"ai", "manual", "edit"}:
                 item = _pick(store) if action == "edit" else None
                 current = ScheduleRequest.model_validate(item["spec"]) if item else None
@@ -367,7 +396,7 @@ def schedule_menu() -> None:
                     console.print(t("已保存：", "Saved: ") + saved["id"] + f" · {_state_label(saved['control_status'])}")
             elif action == "delete":
                 item = _pick(store)
-                if _ask(
+                if not _ask(
                     questionary.confirm(
                         t(
                             f"删除任务“{item['spec']['name']}”？将取消执行并从任务列表移除，历史报告保留。",
@@ -376,13 +405,24 @@ def schedule_menu() -> None:
                         default=False,
                     )
                 ):
-                    store.delete(item["id"])
-                    console.print(
-                        t("任务已删除；历史报告可在报告总目录的归档区查看。", "Task deleted; reports remain in the index archive.")
-                    )
+                    continue
+                store.delete(item["id"])
+                console.print(
+                    t("任务已删除；历史报告可在报告总目录的归档区查看。", "Task deleted; reports remain in the index archive.")
+                )
             elif action in {"pause", "resume", "stop"}:
                 item = _pick(store)
                 if action == "stop":
+                    if not _ask(
+                        questionary.confirm(
+                            t(
+                                f"停止“{item['spec']['name']}”？将取消当前轮及后续执行。",
+                                f"Stop '{item['spec']['name']}'? This cancels current and future runs.",
+                            ),
+                            default=False,
+                        )
+                    ):
+                        continue
                     store.stop(item["id"])
                     console.print(
                         t(
@@ -402,7 +442,7 @@ def schedule_menu() -> None:
                     result = row.get("result") or {}
                     table.add_row(
                         parse_iso_datetime(row["started_at"]).astimezone(zone).isoformat(),
-                        row["status"],
+                        _run_state_label(str(row["status"])),
                         str(result.get("count", "—")),
                         escape(result.get("reports", {}).get("html") or row.get("error") or "—"),
                     )
@@ -420,6 +460,26 @@ def schedule_menu() -> None:
                     result = start_worker(root)
                     console.print(t("已启动后台调度进程：", "Scheduler process started: ") + str(result["pid"]))
                     console.print(t("日志：", "Log: ") + result["log"], markup=False)
+                    deadline = time.monotonic() + 6
+                    status = store.worker_status()
+                    while not status["worker_recently_seen"] and time.monotonic() < deadline:
+                        time.sleep(0.25)
+                        status = store.worker_status()
+                    if status["worker_recently_seen"]:
+                        console.print(t("后台调度已收到心跳，会按计划轮询。", "Scheduler heartbeat received; it will poll on schedule."))
+                    else:
+                        console.print(
+                            t(
+                                "进程已启动，但 6 秒内尚未收到心跳；请检查日志或运行 fofamap-scheduler --interval 30。",
+                                "Process started but no heartbeat within 6s; check the log or run fofamap-scheduler --interval 30.",
+                            )
+                        )
+                        try:
+                            lines = Path(result["log"]).read_text(encoding="utf-8", errors="replace").splitlines()[-6:]
+                        except OSError:
+                            lines = []
+                        if lines:
+                            console.print("\n".join(lines), markup=False)
                     console.print(
                         t(
                             "请保持电脑开机且可联网；服务器开机自启见 README 的 systemd 配置。",
@@ -428,9 +488,6 @@ def schedule_menu() -> None:
                     )
             write_schedule_index(store, root)
         except CancelForm:
-            # A nested form cancels only that operation; top-level cancellation returns to main.
-            if action is None:
-                return
             continue
         except Exception as exc:
             from pydantic import ValidationError

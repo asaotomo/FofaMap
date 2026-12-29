@@ -1,22 +1,23 @@
 {
   "name": "fofamap",
-  "version": "2.0.2",
-  "description": "Safe FOFA asset research through the local FofaMap MCP server and Agent Skill.",
+  "version": "2.0.3",
+  "description": "Review FOFA evidence and explore offline organization and asset maps with FofaMap MCP and Agent Skill.",
   "author": {
     "name": "FofaMap"
   },
   "skills": "./skills/",
   "interface": {
     "displayName": "FofaMap",
-    "shortDescription": "Search and analyze FOFA assets safely.",
-    "longDescription": "Validate FOFA syntax, search and profile assets, aggregate statistics, and export bounded results with explicit controls for active scanning.",
+    "shortDescription": "Review FOFA assets and explore interactive HTML reports.",
+    "longDescription": "Validate FOFA syntax, search and profile assets, aggregate statistics, and export bounded results with explicit controls for active scanning. Review supplied records in a full-screen organization and asset map.",
     "developerName": "FofaMap",
     "category": "Developer Tools",
     "capabilities": ["Search", "Analyze", "Export"],
     "defaultPrompt": [
       "Validate and run a bounded FOFA asset search.",
       "Profile this host with FOFA evidence.",
-      "Summarize FOFA exposure statistics."
+      "Summarize FOFA exposure statistics.",
+      "Generate a local HTML organization and asset map from my supplied records and citations."
     ]
   },
   "mcpServers": "./.mcp.json"

@@ -8,28 +8,43 @@ import re
 from collections.abc import AsyncIterator
 from dataclasses import dataclass
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from typing import Any
 
 import xlsxwriter
 
 from core.models import AssetRecord, SearchPage
 
-_INVALID_SHEET_CHARS = re.compile(r"[:\\/?*\[\]]")
+_INVALID_SHEET_CHARS = re.compile(r"[:\\/?*\[\]\x00-\x1f\ufffe\uffff]")
+_INVALID_LINK_CHARS = re.compile(r"[\x00-\x1f\ufffe\uffff]")
 _EXCEL_MAX_URLS = 65_000
 _WIDE_HEADERS = {"URL", "HOST", "TITLE", "HEADER", "BANNER", "CERT", "BODY"}
 _NARROW_HEADERS = {"ID", "PORT", "CTRY", "COUNTRY", "PROTOCOL", "STATUS_CODE", "BASE_PROTOCOL", "REGION", "CITY"}
 _CENTER_FIELDS = {"port", "protocol", "country", "region", "city", "status_code", "base_protocol"}
 _LINK_FIELDS = {"host", "url", "link"}
+_CSV_FORMULA_START = ("=", "+", "-", "@", "\t", "\r")
+
+
+def _csv_safe(value: Any) -> Any:
+    """Neutralize spreadsheet formulas from untrusted FOFA text in CSV exports."""
+    if not isinstance(value, str) or not value:
+        return value
+    before = value.lstrip(" \t\r\n")
+    if value.startswith(_CSV_FORMULA_START) or before.startswith(("=", "+", "-", "@")):
+        return "'" + value
+    return value
 
 
 def unique_sheet_name(name: str, used: set[str]) -> str:
-    cleaned = _INVALID_SHEET_CHARS.sub("_", name).strip() or "assets"
-    cleaned = cleaned[:31]
-    candidate = cleaned
+    cleaned = _INVALID_SHEET_CHARS.sub("_", name).strip(" '") or "assets"
+    taken = {item.lower() for item in used}
+    # Excel counts UTF-16 units. Ignore only the half-pair at a cut through an emoji.
+    encoded = cleaned.encode("utf-16-le")
+    candidate = encoded[:62].decode("utf-16-le", errors="ignore").rstrip("'")
     index = 2
-    while candidate in used:
+    while candidate.lower() in taken:
         suffix = f"_{index}"
-        candidate = f"{cleaned[: 31 - len(suffix)]}{suffix}"
+        candidate = encoded[: 2 * (31 - len(suffix))].decode("utf-16-le", errors="ignore") + suffix
         index += 1
     used.add(candidate)
     return candidate
@@ -97,7 +112,7 @@ class StyledXlsxSheet:
         self.worksheet.freeze_panes(1, 0)
         self.worksheet.set_default_row(18)
         for column, header in enumerate(headers):
-            self.worksheet.write(0, column, header, self.theme.header)
+            self.worksheet.write_string(0, column, header, self.theme.header)
             self.worksheet.set_column(column, column, _column_width(header))
         last_col = max(len(headers) - 1, 0)
         self.worksheet.autofilter(0, 0, 1_048_575, last_col)
@@ -118,6 +133,8 @@ class StyledXlsxSheet:
             and isinstance(value, str)
             and value.startswith(("http://", "https://"))
             and len(value) <= 2079
+            and len(value.encode("utf-16-le")) <= 2 * 2079
+            and not _INVALID_LINK_CHARS.search(value)
             and self._url_count < _EXCEL_MAX_URLS
         ):
             self.worksheet.write_url(self.row, column, value, self.theme.url, value)
@@ -139,7 +156,10 @@ class StreamingXlsxWorkbook:
     def __init__(self, destination: Path) -> None:
         destination.parent.mkdir(parents=True, exist_ok=True)
         self.destination = destination
-        self.workbook = xlsxwriter.Workbook(str(destination), {"constant_memory": True})
+        self._tmp = TemporaryDirectory(dir=destination.parent)
+        self._staged = Path(self._tmp.name) / "export.xlsx"
+        self._staged.touch(mode=0o600)
+        self.workbook = xlsxwriter.Workbook(str(self._staged), {"constant_memory": True, "tmpdir": self._tmp.name})
         self.theme = XlsxTheme.create(self.workbook)
         self.count = 0
         self._used_names: set[str] = set()
@@ -152,7 +172,7 @@ class StreamingXlsxWorkbook:
     def write_page(self, page: SearchPage) -> None:
         if self._sheet is None:
             raise RuntimeError("start_sheet() must be called before write_page()")
-        if not self._sheet.fields:
+        if self._sheet.row == 0:
             self._sheet.start(page.fields)
         elif page.fields != self._sheet.fields:
             raise ValueError("FOFA fields changed during export")
@@ -160,54 +180,67 @@ class StreamingXlsxWorkbook:
             self._sheet.write_record(record)
             self.count += 1
 
-    def close(self) -> Path:
-        self.workbook.close()
+    def close(self, *, discard: bool = False) -> Path:
+        """Finalize the workbook, publishing it only after a successful batch."""
+        try:
+            self.workbook.close()
+            if not discard:
+                self._staged.replace(self.destination)
+        finally:
+            self._tmp.cleanup()
         return self.destination
 
 
 async def export_pages(pages: AsyncIterator[SearchPage], destination: Path, format: str) -> tuple[Path, int]:
+    """Publish only completed exports, preserving a previous file on cancellation or failure."""
+    if format == "xlsx":
+        workbook = StreamingXlsxWorkbook(destination)
+        discard = True
+        try:
+            workbook.start_sheet("FOFA资产")
+            async for page in pages:
+                workbook.write_page(page)
+            discard = False
+        finally:
+            workbook.close(discard=discard)
+        return destination, workbook.count
+
+    if format not in {"jsonl", "csv"}:
+        raise ValueError(f"unsupported export format: {format}")
     destination.parent.mkdir(parents=True, exist_ok=True)
+    with TemporaryDirectory(dir=destination.parent) as tmp:
+        staged = Path(tmp) / "export"
+        staged.touch(mode=0o600)
+        count = await _write_text_pages(pages, staged, format)
+        staged.replace(destination)
+    return destination, count
+
+
+async def _write_text_pages(pages: AsyncIterator[SearchPage], destination: Path, format: str) -> int:
     count = 0
-    fields: list[str] = []
     if format == "jsonl":
         with destination.open("w", encoding="utf-8") as handle:
             async for page in pages:
-                fields = page.fields
                 for record in page.records:
                     handle.write(json.dumps(record.values, ensure_ascii=False) + "\n")
                     count += 1
-        return destination, count
+        return count
 
-    if format == "csv":
-        with destination.open("w", encoding="utf-8-sig", newline="") as handle:
-            writer: csv.DictWriter | None = None
-            async for page in pages:
-                if writer is None:
-                    fields = page.fields
-                    writer = csv.DictWriter(handle, fieldnames=fields, extrasaction="raise")
-                    writer.writeheader()
-                for record in page.records:
-                    writer.writerow(record.values)
-                    count += 1
-        return destination, count
-
-    if format != "xlsx":
-        raise ValueError(f"unsupported export format: {format}")
-    workbook = xlsxwriter.Workbook(str(destination), {"constant_memory": True})
-    sheet = StyledXlsxSheet(workbook.add_worksheet("FOFA资产"), XlsxTheme.create(workbook))
-    try:
+    with destination.open("w", encoding="utf-8-sig", newline="") as handle:
+        writer: csv.DictWriter | None = None
         async for page in pages:
-            if not fields:
-                fields = page.fields
-                sheet.start(fields)
-            if page.fields != fields:
+            if writer is None:
+                headers = [_csv_safe(item) for item in page.fields]
+                if len(set(headers)) != len(headers):
+                    raise ValueError("CSV headers must be unique after formula protection")
+                writer = csv.DictWriter(handle, fieldnames=page.fields, extrasaction="raise")
+                writer.writerow(dict(zip(page.fields, headers, strict=True)))
+            elif page.fields != writer.fieldnames:
                 raise ValueError("FOFA fields changed during export")
             for record in page.records:
-                sheet.write_record(record)
+                writer.writerow({key: _csv_safe(value) for key, value in record.values.items()})
                 count += 1
-    finally:
-        workbook.close()
-    return destination, count
+    return count
 
 
 async def records_to_pages(records: list[AssetRecord], fields: list[str], query: str = "") -> AsyncIterator[SearchPage]:

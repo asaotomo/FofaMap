@@ -5,6 +5,7 @@ from __future__ import annotations
 import base64
 import binascii
 import re
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 from urllib.parse import urlparse
@@ -187,10 +188,15 @@ async def _official_topic_query(intent: str) -> tuple[str, str, list[str]]:
     return "", "", []
 
 
-async def build_search_context(router: Any, provider: Any, intent: str) -> ResearchBrief:
+async def build_search_context(
+    router: Any, provider: Any, intent: str, *, progress: Callable[[str, str], None] | None = None
+) -> ResearchBrief:
     """Ask the model whether this intent needs a lookup, then search only when it says yes."""
     if provider is None or not research_may_help(intent):
         return ResearchBrief()
+    # Only report observable events. Never print prompts, private reasoning or raw responses.
+    if progress:
+        progress(t("检索判断", "Decision"), t("正在判断是否需要补充公开资料", "Checking whether additional public sources are needed"))
     queries: list[str] = []
     reason = ""
     try:
@@ -209,6 +215,8 @@ async def build_search_context(router: Any, provider: Any, intent: str) -> Resea
             return ResearchBrief(reason=reason)
         queries = [str(item).strip()[:120] for item in data.get("queries") or [] if str(item).strip()][:3]
     except Exception:
+        if progress:
+            progress(t("判断回退", "Fallback"), t("未收到有效判断，采用默认检索方式", "Decision unavailable. Using default search."))
         queries = fallback_research_queries(intent)
         reason = t(
             "公开检索的判断没有返回，改为按漏洞名称、CVE 和 FOFA 专题语法检索。",
@@ -217,15 +225,26 @@ async def build_search_context(router: Any, provider: Any, intent: str) -> Resea
     if not queries:
         queries = fallback_research_queries(intent)
     collected: list[dict[str, Any]] = []
-    for query in queries:
+    for index, query in enumerate(queries, 1):
+        label = t("公开检索", "Web search")
+        number = f"{index}/{len(queries)}"
+        if progress:
+            progress(label, f"{number} · " + t("正在请求公开资料", "Requesting public sources"))
         rows: list[Any] = []
         try:
             rows = await provider.web_search(query, count=5, original_question=intent, need_content=True)
         except Exception as exc:
             logger.warning(f"公开检索失败 {type(exc).__name__}")
             rows = []
+            if progress:
+                progress(label, f"{number} · " + t("请求失败", "Request failed"))
+        else:
+            if progress:
+                progress(label, f"{number} · " + t(f"返回 {len(rows)} 条", f"Results received · {len(rows)}"))
         collected.extend(item for item in rows if isinstance(item, dict))
     notes = distill_search_results(collected)
+    if progress:
+        progress(t("资料整理", "Review"), t("正在整理公开资料并检查专题来源", "Reviewing public material and topic references"))
     official, topic_url, topic_cves = await _official_topic_query(intent)
     if official:
         cve_line = f"  CVE: {', '.join(topic_cves)}\n" if topic_cves else ""

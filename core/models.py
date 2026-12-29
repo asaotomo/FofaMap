@@ -64,6 +64,8 @@ class SearchRequest(BaseModel):
 
     @model_validator(mode="after")
     def normalize_fields(self) -> SearchRequest:
+        if not self.query.strip():
+            raise ValueError("query must contain non-whitespace characters")
         self.fields = list(dict.fromkeys(field.strip() for field in self.fields if field.strip()))
         if not self.fields:
             raise ValueError("fields 至少需要包含一个字段")
@@ -101,6 +103,8 @@ class QueryValidation(BaseModel):
 
 
 class ExportRequest(BaseModel):
+    local_checkpoint: bool = False
+    unique_jsonl: bool = False
     search: SearchRequest
     format: str = Field(default="jsonl", pattern="^(jsonl|csv|xlsx)$")
     filename: str | None = None

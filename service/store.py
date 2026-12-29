@@ -8,7 +8,9 @@ import uuid
 from pathlib import Path
 from typing import Any
 
-from sqlalchemy import create_engine, text
+from sqlalchemy import bindparam, create_engine, text
+
+TERMINAL_JOB_STATUSES = ("completed", "failed", "cancelled")
 
 
 class JobStore:
@@ -111,30 +113,24 @@ class JobStore:
         artifact_path: str | None = None,
         consumed: bool | None = None,
     ) -> dict[str, Any]:
-        current = self.get(job_id)
+        """Publish a partial update atomically. The first terminal write wins, including its metadata."""
         values = {
             "id": job_id,
             "status": status,
-            "result": json.dumps(result, ensure_ascii=False)
-            if result is not None
-            else json.dumps(current.get("result"), ensure_ascii=False)
-            if current.get("result") is not None
-            else None,
-            "error": json.dumps(error, ensure_ascii=False)
-            if error is not None
-            else json.dumps(current.get("error"), ensure_ascii=False)
-            if current.get("error") is not None
-            else None,
-            "artifact": artifact_path if artifact_path is not None else current.get("artifact_path"),
+            "result": json.dumps(result, ensure_ascii=False) if result is not None else None,
+            "error": json.dumps(error, ensure_ascii=False) if error is not None else None,
+            "artifact": artifact_path,
             "updated": self._now(),
-            "consumed": current["consumed"] if consumed is None else consumed,
+            "consumed": consumed,
+            "terminal": TERMINAL_JOB_STATUSES,
         }
         with self.engine.begin() as conn:
             conn.execute(
                 text(
-                    "UPDATE fofamap_jobs SET status=:status,result=:result,error=:error,"
-                    "artifact_path=:artifact,updated_at=:updated,consumed=:consumed WHERE id=:id"
-                ),
+                    "UPDATE fofamap_jobs SET status=:status,result=COALESCE(:result,result),error=COALESCE(:error,error),"
+                    "artifact_path=COALESCE(:artifact,artifact_path),updated_at=:updated,consumed=COALESCE(:consumed,consumed) "
+                    "WHERE id=:id AND status NOT IN :terminal"
+                ).bindparams(bindparam("terminal", expanding=True)),
                 values,
             )
         return self.get(job_id)

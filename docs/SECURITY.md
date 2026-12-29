@@ -14,8 +14,9 @@ Removing a secret from the latest commit is not sufficient because earlier commi
 ## Runtime boundaries
 
 - FOFA operations are read-only.
-- TLS verification is enabled.
-- Private, loopback, link-local, reserved and cloud-metadata HTTP targets are denied unless an administrator explicitly opts in.
+- The liveness checker starts with certificate verification. A certificate verification failure can trigger one retry without verification. The report marks HTTP responses from that retry with an asterisk. These results do not establish server identity.
+- The HTTP address policy blocks known cloud metadata addresses. The current system configuration defaults to `allow_private_network: true`. Review this setting before deployment. Set `FOFAMAP_ALLOW_PRIVATE_NETWORK=false` to restrict non-global addresses, subject to the built-in fake-IP exceptions. Enforce intended network boundaries at the deployment layer.
+- REST calls require configured service authentication even for local checks. Anonymous mode requires both a loopback bind and a loopback client. A JWT must include an expiration time. Keep report downloads, source records and credentials in separate locations.
 - Nuclei is disabled by default. Every execution requires a one-time HMAC approval bound to its targets, template scope, severity scope and expiry. The unfiltered `all` template/severity scope is accepted only when explicitly selected and is displayed as `ALL` with a high-risk warning before execution.
 - Remote MCP requires OAuth/JWT protected-resource configuration or a bearer verifier. Unauthenticated mode is loopback-only.
 - Coding/Token plan credentials are `interactive_only`; the self-hosted Agent rejects them.

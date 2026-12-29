@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import posixpath
 import re
+from fnmatch import fnmatch
 from pathlib import Path
 
 ROOT_FILES = (
@@ -32,6 +33,7 @@ INSTALL_FILES = (
     "install_lifecycle.ps1",
     "check_installation.py",
     "register_command.py",
+    "sync_skills.py",
     "update_worker.py",
     "uv-checksums.txt",
     "uv-version.txt",
@@ -40,6 +42,8 @@ INSTALL_FILES = (
 USER_DOCS = (
     "AI_INSTALL.md",
     "AGENT_INTEGRATIONS.md",
+    "USER_GUIDE.md",
+    "USER_GUIDE_EN.md",
     "FOFA_RULES.md",
     "INSTALL_WINDOWS.md",
     "INSTALL_WINDOWS_EN.md",
@@ -52,10 +56,17 @@ RUNTIME_DIRS = ("config", "core", "providers", "service", "utils", "agent-kit", 
 
 
 def included_file(path: Path) -> bool:
-    return not any(part in {"__pycache__", ".pytest_cache", ".DS_Store"} for part in path.parts) and path.suffix not in {
+    # Distributions are generated from working trees, which can contain local
+    # runtime data even when there is no .git directory or ignore processing.
+    if any(part in {"__pycache__", ".pytest_cache", ".DS_Store"} or part.startswith(".env") for part in path.parts):
+        return False
+    if any(fnmatch(path.name.lower(), pattern) for pattern in ("*.bak*", "*.sqlite*", "*.db", "*.db-*", "settings.yaml*")):
+        return False
+    return path.suffix.lower() not in {
         ".pyc",
         ".pyo",
         ".log",
+        ".jsonl",
     }
 
 
@@ -73,13 +84,26 @@ def release_entries(root: Path) -> dict[str, Path]:
     version = re.search(r'VERSION\s*=\s*["\']([^"\']+)', (root / "core/version.py").read_text(encoding="utf-8"))
     if not version:
         raise ValueError("Cannot determine the source release version")
-    for directory in (*RUNTIME_DIRS, f"docs/assets/readme/{version[1]}", "docs/data"):
-        for path in (root / directory).rglob("*"):
+    notes = root / f"docs/releases/v{version[1]}.md"
+    if notes.is_file():
+        entries[notes.relative_to(root).as_posix()] = notes
+    for directory in (*RUNTIME_DIRS, "docs/assets/readme/brand", f"docs/assets/readme/{version[1]}", "docs/data"):
+        original = root / directory
+        if original.is_symlink():
+            raise ValueError("A release directory is a symbolic link")
+        for path in original.rglob("*"):
             if not path.is_file() or not included_file(path):
                 continue
             relative = path.relative_to(root)
-            if relative.parts[0] == "docs" and path.name == "tests.png":
+            if relative.parts[:2] == ("examples", "reports") and path.suffix.lower() not in {".html", ".htm"}:
+                # Public report examples are self-contained HTML. Their old
+                # capture outputs are not runtime inputs or downloadable samples.
                 continue
+            if relative.parts[:3] == ("docs", "assets", "readme"):
+                # Capture scripts, manifests and review transcripts are local
+                # production inputs; only finished media belongs in the bundle.
+                if path.suffix.lower() not in {".png", ".jpg", ".jpeg", ".webp", ".gif", ".svg"} or path.name == "tests.png":
+                    continue
             if relative.parts[0] == "config" and not (path.suffix == ".py" or relative.as_posix() == "config/settings.example.yaml"):
                 continue
             entries[relative.as_posix()] = path

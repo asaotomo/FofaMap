@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import os
 import re
@@ -12,6 +13,8 @@ from jsonschema import Draft202012Validator
 
 from config import ProviderProfile
 from providers.base import ModelCapabilities, ModelResult, ProviderError
+from providers.catalog import catalog_traits as catalog_traits
+from providers.catalog import model_info, parse_page
 
 
 def _content_to_text(content: Any) -> str:
@@ -32,28 +35,6 @@ def _strip_think_blocks(text: str) -> str:
     return re.sub(r"<think>.*?</think>", "", text, flags=re.DOTALL | re.IGNORECASE).strip()
 
 
-def catalog_traits(item: dict[str, Any]) -> dict[str, Any]:
-    """Read published thinking levels and multimodal input. Do not infer either from the model name."""
-    effort_source = item.get("effort") if isinstance(item.get("effort"), dict) else {}
-    raw_levels = effort_source.get("supported_levels") or item.get("supported_efforts") or []
-    levels = [str(level).strip() for level in raw_levels if str(level).strip()]
-    thinking = bool(levels) or item.get("supports_reasoning") is True or item.get("reasoning") is True
-    words: set[str] = set()
-    for key in ("modalities", "input_modalities", "output_modalities", "modality"):
-        value = item.get(key)
-        if isinstance(value, str):
-            words.update(re.split(r"[^a-z0-9]+", value.lower()))
-        elif isinstance(value, list):
-            for part in value:
-                words.update(re.split(r"[^a-z0-9]+", str(part).lower()))
-    architecture = item.get("architecture") if isinstance(item.get("architecture"), dict) else {}
-    words.update(re.split(r"[^a-z0-9]+", str(architecture.get("modality") or "").lower()))
-    capabilities = item.get("capabilities") if isinstance(item.get("capabilities"), dict) else {}
-    vision_names = {"image", "vision", "audio", "video", "multimodal"}
-    vision = bool(words & vision_names) or any(bool(capabilities.get(name)) for name in vision_names)
-    return {"effort": levels, "thinking": thinking, "vision": vision}
-
-
 _THINKING_OFF = {"", "none", "off", "disabled"}
 _ANTHROPIC_THINKING_BUDGET = {"minimal": 1024, "low": 2048, "medium": 8192, "high": 16000, "max": 32000, "xhigh": 32000}
 
@@ -72,12 +53,13 @@ class HttpModelProvider:
     ) -> None:
         self.name = name
         self.profile = profile
-        if profile.thinking_mode == "auto":
+        if profile.thinking_mode == "auto" and "thinking_mode" not in profile.model_fields_set:
             from providers.registry import preset_model_traits
 
             mode = preset_model_traits(profile.model).get("thinking_mode")
             if mode:
                 self.profile = profile.model_copy(update={"thinking_mode": mode})
+        self._catalog: dict[str, dict[str, Any]] = {}
         self._client = client
         self._owns_client = client is None
         self.execution_mode = execution_mode
@@ -86,6 +68,28 @@ class HttpModelProvider:
         if self._owns_client and self._client is not None:
             await self._client.aclose()
             self._client = None
+
+    async def public_cve_record(self, identifier: str) -> dict[str, Any]:
+        """Read a bounded public CNA record without sending provider credentials."""
+        if not re.fullmatch(r"CVE-\d{4}-\d{4,12}", identifier):
+            return {}
+        url = f"https://cveawg.mitre.org/api/cve/{identifier}"
+        async with httpx.AsyncClient(timeout=12, follow_redirects=False, trust_env=False) as public:
+            async with public.stream("GET", url, headers={"Accept": "application/json"}) as response:
+                response.raise_for_status()
+                chunks, length = [], 0
+                async for chunk in response.aiter_bytes():
+                    length += len(chunk)
+                    if length > 262144:
+                        return {}
+                    chunks.append(chunk)
+        data = json.loads(b"".join(chunks))
+        if data.get("cveMetadata", {}).get("cveId") != identifier or data.get("cveMetadata", {}).get("state") != "PUBLISHED":
+            return {}
+        cna = data.get("containers", {}).get("cna", {})
+        content = {key: cna[key] for key in ("descriptions", "affected", "solutions", "configurations") if key in cna}
+        return {"url": url, "title": f"{identifier} official CVE CNA record", "kind": "registry",
+                "text": json.dumps(content, ensure_ascii=False, indent=2)[:18000], "identifier": identifier}
 
     async def _get_client(self) -> httpx.AsyncClient:
         if self._client is None:
@@ -130,11 +134,18 @@ class HttpModelProvider:
 
     async def _json(self, method: str, path: str, **kwargs: Any) -> dict[str, Any]:
         client = await self._get_client()
+        url = f"{self.profile.base_url.rstrip('/')}{path}"
+        headers = self._headers()
+        if kwargs.pop("native_catalog", False):
+            # Only the path may change. Never forward credentials to a URL in a response.
+            url = httpx.URL(self.profile.base_url).copy_with(path=path)
+            if url.host == "generativelanguage.googleapis.com":
+                headers = {"x-goog-api-key": headers.get("authorization", "").removeprefix("Bearer ")}
         try:
             response = await client.request(
                 method,
-                f"{self.profile.base_url.rstrip('/')}{path}",
-                headers=self._headers(),
+                url,
+                headers=headers,
                 **kwargs,
             )
         except (httpx.HTTPError, httpx.InvalidURL) as exc:
@@ -144,6 +155,8 @@ class HttpModelProvider:
                 code="model_transport_error",
                 hint="运行 `fofamap init` 检查接口地址，并确认网络、代理和本地模型服务是否可用。",
             ) from exc
+        if response.is_redirect:
+            raise ProviderError("Unexpected redirect", code="model_response_error", status_code=response.status_code)
         try:
             data = response.json()
         except ValueError as exc:
@@ -154,7 +167,7 @@ class HttpModelProvider:
                 status_code=response.status_code,
             ) from exc
         if response.is_error:
-            message = data.get("error", data)
+            message = data.get("error", data) if isinstance(data, dict) else {}
             message_text = str(message).lower()
             if response.status_code in {401, 403} or any(
                 marker in message_text for marker in ("api key", "apikey", "unauthorized", "authentication failed")
@@ -182,58 +195,86 @@ class HttpModelProvider:
                 hint=hint,
                 status_code=response.status_code,
             )
+        if not isinstance(data, dict):
+            raise ProviderError("Invalid JSON object", code="model_response_error", status_code=response.status_code)
         return data
 
-    async def discover_catalog(self) -> list[dict[str, Any]]:
-        """Read the provider's live model list, including context and output limits when published."""
+    async def discover_catalog(self, *, details: bool = True) -> list[dict[str, Any]]:
+        """Load metadata only. Avoid completions, external registries and redirects."""
+        try:
+            rows = await asyncio.wait_for(self._catalog_pages(details=details), min(12.0, self.profile.timeout))
+        except asyncio.TimeoutError:
+            raise ProviderError("Model catalog timed out", code="model_transport_error", retryable=True) from None
+        except ProviderError as exc:
+            # Upstreams can echo keys in error bodies. A missing list endpoint
+            # does not mean a manually configured model is invalid.
+            code = exc.code
+            if exc.status_code in {401, 403}:
+                code = "model_auth_failed"
+            elif exc.status_code in {404, 405, 501}:
+                code = "model_catalog_unavailable"
+            raise ProviderError(code, code=code, status_code=exc.status_code, retryable=exc.retryable) from None
+        self._catalog = {row["id"]: row for row in rows}
+        return rows
+
+    async def _catalog_pages(self, *, details: bool) -> list[dict[str, Any]]:
+        from providers.registry import with_preset_traits
+
+        base = self.profile.base_url.rstrip("/")
         if self.profile.protocol == "ollama_native":
-            data = await self._json("GET", "/api/tags")
-            catalog: list[dict[str, Any]] = []
-            for item in data.get("models", []):
-                model_id = item.get("name") or item.get("model")
-                if not model_id:
-                    continue
-                details = item.get("details") if isinstance(item.get("details"), dict) else {}
-                catalog.append(
-                    {
-                        "id": model_id,
-                        "name": model_id,
-                        "context_window": item.get("context_length") or details.get("context_length"),
-                        "max_output_tokens": None,
-                        "effort": [],
-                        "thinking": False,
-                        "vision": False,
-                    }
-                )
-            return catalog
-        path = "/v1/models" if self.profile.protocol == "anthropic_messages" else "/models"
-        data = await self._json("GET", path)
-        rows = data.get("data")
-        if rows is None and isinstance(data.get("models"), list):
-            rows = data["models"]
-        catalog = []
-        for item in rows or []:
-            if not isinstance(item, dict):
-                continue
-            model_id = item.get("id") or item.get("name")
-            if not model_id:
-                continue
-            traits = catalog_traits(item)
-            catalog.append(
-                {
-                    "id": str(model_id),
-                    "name": str(item.get("name") or model_id),
-                    "context_window": item.get("context_window") or item.get("context_length"),
-                    "max_output_tokens": item.get("max_output_tokens") or item.get("max_completion_tokens"),
-                    "effort": traits["effort"],
-                    "thinking": traits["thinking"],
-                    "vision": traits["vision"],
-                }
-            )
-        return catalog
+            tags = parse_page(await self._json("GET", "/api/tags"))
+            rows = list({row["id"]: row for row in tags}.values())
+            if details:
+                # Older servers may have tags but no show endpoint. Bound the
+                # extra work and keep the list if inspecting a model fails.
+                limit = asyncio.Semaphore(4)
+
+                async def inspect(row: dict[str, Any]) -> None:
+                    async with limit:
+                        try:
+                            data = await asyncio.wait_for(self._json("POST", "/api/show", json={"model": row["id"]}), 2)
+                        except (asyncio.TimeoutError, ProviderError):
+                            return
+                        info = model_info({**data, "id": row["id"]})
+                        if info:
+                            row.update({k: v for k, v in info.items() if v is not None})
+
+                await asyncio.gather(*(inspect(row) for row in rows[:16]))
+            return rows
+
+        anthropic = self.profile.protocol == "anthropic_messages"
+        gemini = base == "https://generativelanguage.googleapis.com/v1beta/openai"
+        studio = base in {"http://127.0.0.1:1234/v1", "http://localhost:1234/v1"}
+        path = "/v1/models" if anthropic and not base.endswith("/v1") else "/models"
+        if gemini or studio:
+            path = "/v1beta/models" if gemini else "/api/v1/models"
+        params: dict[str, str] = {}
+        rows_by_id: dict[str, dict[str, Any]] = {}
+        seen: set[str] = set()
+        for _ in range(32):
+            try:
+                data = await self._json("GET", path, params=params, native_catalog=gemini or studio)
+            except ProviderError as exc:
+                if seen or not (gemini or studio) or exc.status_code not in {404, 405, 501}:
+                    raise
+                gemini = studio = False
+                path = "/models"
+                data = await self._json("GET", path)
+            for row in parse_page(data, gemini=gemini):
+                rows_by_id.setdefault(row["id"], with_preset_traits(row))
+            token = data.get("nextPageToken")
+            if not token and not data.get("has_more"):
+                return list(rows_by_id.values())
+            cursor = token or data.get("last_id")
+            if not isinstance(cursor, str) or not cursor or cursor in seen:
+                break
+            seen.add(cursor)
+            key = "pageToken" if token else "after_id" if anthropic else "after"
+            params = {key: cursor}
+        raise ProviderError("Incomplete model catalog", code="model_response_error")
 
     async def discover_models(self) -> list[str]:
-        return [item["id"] for item in await self.discover_catalog()]
+        return [item["id"] for item in await self.discover_catalog(details=False)]
 
     async def web_search(
         self,
@@ -253,17 +294,23 @@ class HttpModelProvider:
             body["ori_question"] = question
         data = await self._json("POST", "/tools/search", json=body)
         results = data.get("results")
-        return [item for item in results if isinstance(item, dict)] if isinstance(results, list) else []
+        if not isinstance(results, list):
+            raise ProviderError("Invalid web search results", code="model_response_error")
+        return [item for item in results if isinstance(item, dict)]
 
     async def capabilities(self, model: str | None = None) -> ModelCapabilities:
-        protocol = self.profile.protocol
+        from providers.registry import preset_model_traits
+
+        model_id = model or self.profile.model
+        row = self._catalog.get(model_id) or preset_model_traits(model_id)
         return ModelCapabilities(
-            tool_calling=True if protocol in {"openai_responses", "openai_chat", "anthropic_messages", "ollama_native"} else None,
-            structured_output=True,
-            vision=bool(self.profile.vision_enabled),
-            streaming=True,
-            reasoning_effort=bool(self._reasoning_effort()) or protocol == "openai_responses",
-            max_output_tokens=self.profile.max_output_tokens,
+            tool_calling=row.get("tool_calling"),
+            structured_output=row.get("structured_output"),
+            vision=row.get("vision"),
+            streaming=row.get("streaming"),
+            reasoning_effort=True if row.get("effort") else row.get("thinking"),
+            context_window=row.get("context_window") or (self.profile.context_window if model_id == self.profile.model else None),
+            max_output_tokens=row.get("max_output_tokens"),
         )
 
     @staticmethod
@@ -336,6 +383,7 @@ class HttpModelProvider:
         prompt: str,
         schema: dict[str, Any] | None = None,
         model: str | None = None,
+        structured_retries: int = 2,
     ) -> ModelResult:
         repair_prompt = prompt
         native_structured = bool(schema) and self.profile.structured_output_mode != "prompt"
@@ -374,7 +422,7 @@ class HttpModelProvider:
                     # prompt and validate/repair the returned JSON locally.
                     native_structured = False
                     continue
-                if not schema or exc.code != "model_structured_output_error" or repair_attempts >= 2:
+                if not schema or exc.code != "model_structured_output_error" or repair_attempts >= structured_retries:
                     raise
                 repair_attempts += 1
                 repair_prompt = (

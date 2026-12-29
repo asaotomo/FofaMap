@@ -41,7 +41,7 @@ class UpdateError(Exception):
 def release_version(value: str) -> tuple[int, int, int]:
     match = re.fullmatch(r"[vV]?(\d+)\.(\d+)\.(\d+)", value)
     if not match:
-        raise UpdateError("The stable release tag must use a version such as v2.0.2")
+        raise UpdateError(f"The stable release tag must use a version such as v{VERSION}")
     return tuple(int(part) for part in match.groups())
 
 

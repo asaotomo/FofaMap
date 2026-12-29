@@ -120,6 +120,8 @@ def run_install(root: Path, log: Path) -> None:
         [str(python), str(root / "scripts/check_installation.py")],
         [str(python), str(root / "scripts/register_command.py")],
     ]
+    if (root / ".venv/.fofamap-local").is_file():
+        commands[-1].append("--local-only")
     env = dict(os.environ, PYTHONUTF8="1", PYTHONIOENCODING="utf-8")
     for command in commands:
         with log.open("a", encoding="utf-8") as output:

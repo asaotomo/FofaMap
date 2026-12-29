@@ -1,12 +1,22 @@
 # Windows 安装与排错
 
+**新用户只需双击 `start.bat`。** 先将 ZIP 全部解压到 Windows 本地可写文件夹。第一次保持联网，等待 6 步准备完成后会自动打开向导。按 Esc 可暂时跳过账号。下次双击同一个文件。此入口不改 PATH，也不会替换其他版本注册的命令。
+
+在 PowerShell 中可用 `.\start.bat --version` 核对当前目录的版本。若下载中断，检查网络后再双击，查看 `results/install/` 中的日志。如果提示无法核实旧环境，请用新目录解压，保留旧目录。Windows 11 ARM 使用 x64 Python 3.10–3.13，缺少时自动准备项目专用的 x64 Python 3.12。
+
+在 Windows 11 ARM 的 Windows Terminal 中，按 Esc 跳过账号后会直接看到主菜单。
+
+![FofaMap 2.0.3 中文版在 Windows 11 的实测界面](https://cdn.jsdelivr.net/gh/asaotomo/FofaMap@v2.0.3/docs/assets/readme/2.0.3/windows-zh.png)
+
+## 可选的安装管理器
+
 安装第一步选择简体中文 / English；之后的账号引导与日常界面沿用所选语言。需要切换时：设置与维护 → 界面语言，无需手改 YAML。自动安装可传 `-Language en`（Windows）或 `--language en`（macOS/Linux）。
 
 安装器现支持安装、修复、卸载：首次运行选安装；已有安装选修复或卸载，`0` 取消。修复会重装依赖并恢复命令入口；卸载不需要 Python 或网络，保留源码、配置、密钥、结果、报告、数据库及备份。无人值守可用 `install.bat -Action install|repair|uninstall`（Windows）或 `bash install.sh --action install|repair|uninstall`（macOS/Linux），竖线表示三选一，不是命令的一部分。详见 [安装管理说明](../README.md#安装修复与卸载)。
 
 [English](INSTALL_WINDOWS_EN.md) · [返回 README](../README.md#install)
 
-推荐双击源码目录里的 `install.bat`。安装后自动注册当前用户 PATH，新开 CMD / PowerShell，在任意目录输入 `fofamap` 即可打开，也能双击 `start.bat`。首次使用或配置损坏时，安装结束直接进入账号配置，保存并验证后可继续配置模型。安装器选择兼容的 x64 Python；Windows 11 ARM 也使用这一环境。下方手动步骤用于排错和自定义环境。
+需要注册短命令时，双击源码目录里的 `install.bat`。安装后自动注册当前用户 PATH，新开 CMD / PowerShell，在任意目录输入 `fofamap` 即可打开，也能双击 `start.bat`。首次使用或配置损坏时，安装结束直接进入账号配置，保存并验证后可继续配置模型。安装器选择兼容的 x64 Python；Windows 11 ARM 也使用这一环境。下方手动步骤用于排错和自定义环境。
 
 **关于 `fofamap.exe`：** 源码 ZIP 不自带独立 EXE。`pip install -e .` 会根据 [pyproject.toml](../pyproject.toml) 的 `[project.scripts]` 自动在 `.venv\Scripts` 生成这个启动器；也可以直接用 `.\.venv\Scripts\python.exe .\fofamap.py`，两者进入相同的 CLI。
 
@@ -17,13 +27,13 @@
 <a id="windows-install"></a>
 
 
-**ARM64 注意：** 截图中的 `cryptography` 源码构建 / `cffi>=2.0.0` 错误，来自原生 ARM64 依赖链缺少匹配的包或镜像同步问题。Windows 11 ARM 请优先用 `install.bat`，它自动选择 x64 Python，不要求用户安装 Rust/C++。下方手动流程要求 Python 的 `sysconfig.get_platform()` 返回 `win-amd64`，不是 `win-arm64`；`py -3` 在 ARM 机器上可能选到原生 ARM64 Python，不能仅凭“64 位”就认为等价。
+**ARM64 依赖报错：** 若遇到 `cryptography` 源码构建或 `cffi>=2.0.0` 安装错误，请检查是否使用原生 ARM64 Python，以及包镜像是否完整。Windows 11 ARM 请优先用 `install.bat`，它自动选择 x64 Python，不要求用户安装 Rust/C++。下方手动流程要求 Python 的 `sysconfig.get_platform()` 返回 `win-amd64`，不是 `win-arm64`；`py -3` 在 ARM 机器上可能选到原生 ARM64 Python，不能仅凭“64 位”就认为等价。
 
 ### Windows 10 / 11：从安装 Python 到第一次查询
 
 以下在 **PowerShell / Windows Terminal 的 PowerShell 标签页**中执行；不要在 Python 的 `>>>` 窗口里输入。推荐使用 **64 位 Python**。正文的 macOS 实操图不作为 Windows 安装截图。
 
-**第 1 步：安装并确认 Python。** 从 [Python Windows 官方下载页](https://www.python.org/downloads/windows/) 安装 Python。已安装 Python 3.10 或以上的用户可以跳过下载。
+**第 1 步：安装并确认 Python。** 从 [Python Windows 官方下载页](https://www.python.org/downloads/windows/) 安装 Python。已安装 Python 3.10–3.13的用户可以跳过下载。
 
 - 使用新版 **Python install manager**：安装后重新打开 PowerShell，执行下面的 `py install 3.13`，安装 Python 3.13 的可用维护版本。这个子命令只适用于新版管理器；传统 Python Launcher 没有 `install` 命令。
 - 使用传统 `.exe` 安装器：选择 64 位安装包，保留 `pip` 和 Python Launcher；安装器提供 `Add python.exe to PATH` 时勾选它。安装完成后重新打开 PowerShell，再验证版本。
@@ -32,13 +42,13 @@
 # 仅新版 Python install manager 需要这一行；已有合适版本则跳过
 py install 3.13
 
-# 应显示 Python 3.10 或以上
+# 应显示 Python 3.10–3.13
 py -3 --version
 ```
 
-如果 `py` 不存在，但 `python --version` 正常显示 3.10+，下面创建环境时把 `py -3` 换成 `python` 即可。后续统一使用项目 `.venv` 内的 Python，与系统里有多少个 Python 无关。官方说明：[Windows 安装](https://docs.python.org/3/using/windows.html)、[venv 虚拟环境](https://docs.python.org/3/library/venv.html)。
+如果 `py` 不存在，但 `python --version` 正常显示 3.10–3.13，下面创建环境时把 `py -3` 换成 `python` 即可。后续统一使用项目 `.venv` 内的 Python，与系统里有多少个 Python 无关。官方说明：[Windows 安装](https://docs.python.org/3/using/windows.html)、[venv 虚拟环境](https://docs.python.org/3/library/venv.html)。
 
-**第 2 步：解压源码并进入正确文件夹。** 将 2.0.2 源码 ZIP **全部解压**，例如放在 `C:\Tools\FofaMap`。不要直接在压缩包预览里运行，也不要把外层下载目录误当项目根目录。打开实际包含 `pyproject.toml`、`fofamap.py` 的文件夹，在地址栏输入 `powershell` 并回车；也可在已打开的 PowerShell 中执行：
+**第 2 步：解压源码并进入正确文件夹。** 将 2.0.3 源码 ZIP **全部解压**，例如放在 `C:\Tools\FofaMap`。不要直接在压缩包预览里运行，也不要把外层下载目录误当项目根目录。打开实际包含 `pyproject.toml`、`fofamap.py` 的文件夹，在地址栏输入 `powershell` 并回车；也可在已打开的 PowerShell 中执行：
 
 ```powershell
 # 把这个路径换成你实际解压的位置；有空格也保留引号
@@ -57,7 +67,7 @@ py -3 -m venv .venv
 .\.venv\Scripts\fofamap.exe --version
 ```
 
-看到 `FofaMap, version 2.0.2` 后继续。`Successfully installed` 是依赖安装成功的提示；如果中途有错误，不要跳过错误直接运行后面的业务命令。只有已经发布的 2.0.1 源码时，安装结果仍然是 2.0.1。
+看到 `FofaMap, version 2.0.3` 后继续。`Successfully installed` 是依赖安装成功的提示；如果中途有错误，不要跳过错误直接运行后面的业务命令。请核对解压目录中的源码版本。
 
 **第 4 步：配置 FOFA。** 在同一个项目目录运行初始化向导，选择界面语言，按提示填写 FOFA 账号和 API Key。普通资产查询不需要模型 Key；先验证 FOFA，再按需要配置模型。
 

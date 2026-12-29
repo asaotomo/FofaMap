@@ -12,7 +12,10 @@ function Select-FofaMapLanguage([bool]$Interactive = (-not $env:CI -and -not [Co
         $Preferred = [IO.File]::ReadAllText($Marker).Trim()
     }
     if ($Preferred -notin @('zh','en')) {
-        $Preferred = if ([Globalization.CultureInfo]::CurrentUICulture.TwoLetterISOLanguageName -eq 'zh') { 'zh' } else { 'en' }
+        # Non-interactive Windows PowerShell may report en-US on a Chinese desktop.
+        $Chinese = [Globalization.CultureInfo]::CurrentUICulture.TwoLetterISOLanguageName -eq 'zh' -or
+                   [Globalization.CultureInfo]::CurrentCulture.TwoLetterISOLanguageName -eq 'zh'
+        $Preferred = if ($Chinese) { 'zh' } else { 'en' }
     }
     if (-not $Interactive) { return $Preferred }
     $Default = if ($Preferred -eq 'zh') { '1' } else { '2' }
@@ -109,6 +112,28 @@ public static class FofaMapInstallEnvironment {
     [void][FofaMapInstallEnvironment]::SendMessageTimeout([IntPtr]0xffff, 0x001a, [UIntPtr]::Zero, 'Environment', 2, 3000, [ref]$Result)
 }
 
+function Test-FofaMapManagedEnvironment([string]$TargetRoot) {
+    $Marker = Join-Path $TargetRoot '.fofamap-install'
+    $Venv = Join-Path $TargetRoot '.venv'
+    $Scripts = Join-Path $Venv 'Scripts'
+    $Launcher = Join-Path $Scripts 'fofamap.exe'
+    try {
+        foreach ($Directory in @($Venv, $Scripts)) {
+            $Info = Get-Item -LiteralPath $Directory -Force -ErrorAction Stop
+            if (-not $Info.PSIsContainer -or ($Info.Attributes -band [IO.FileAttributes]::ReparsePoint)) { return $false }
+        }
+        foreach ($File in @($Marker, (Join-Path $Venv 'pyvenv.cfg'), $Launcher)) {
+            $Info = Get-Item -LiteralPath $File -Force -ErrorAction Stop
+            if ($Info.PSIsContainer -or ($Info.Attributes -band [IO.FileAttributes]::ReparsePoint)) { return $false }
+        }
+        $Lines = [IO.File]::ReadAllLines($Marker)
+        if ($Lines.Length -ne 3 -or $Lines[0] -cne 'FofaMap managed installation v1' -or
+            $Lines[1] -ine $TargetRoot -or $Lines[2] -cnotmatch '^[a-f0-9]{64}$') { return $false }
+        # The old marker may remain after a user replaces the environment.
+        return (Get-FileHash -LiteralPath $Launcher -Algorithm SHA256 -ErrorAction Stop).Hash -ieq $Lines[2]
+    } catch { return $false }
+}
+
 function Uninstall-FofaMap {
     $TargetRoot = if ($ExistingRoot) { $ExistingRoot } else { $Root }
     if (-not (Test-Path -LiteralPath (Join-Path $TargetRoot 'fofamap.py')) -or -not (Test-Path -LiteralPath (Join-Path $TargetRoot 'pyproject.toml'))) { throw 'Cannot verify installation directory.' }
@@ -147,9 +172,10 @@ function Uninstall-FofaMap {
         $Info = Get-Item -LiteralPath $Venv -Force
         if ($Info.Attributes -band [IO.FileAttributes]::ReparsePoint) {
             Write-Host 'Kept externally linked .venv; remove that link manually if no longer needed.'
-        } elseif ((Test-Path -LiteralPath (Join-Path $Venv 'pyvenv.cfg')) -or (Test-Path -LiteralPath (Join-Path $TargetRoot '.fofamap-install'))) {
+        } elseif (Test-FofaMapManagedEnvironment $TargetRoot) {
             Remove-Item -LiteralPath $Venv -Recurse -Force
-        } else { Write-Host 'Kept unrecognized .venv directory.' }
+            Remove-Item -LiteralPath (Join-Path $TargetRoot '.fofamap-install') -Force
+        } else { Write-Host 'Kept .venv because its installation marker or launcher could not be verified.' }
     }
     $Tools = Join-Path $TargetRoot '.fofamap-tools'
     if (Test-Path -LiteralPath $Tools) {
@@ -158,8 +184,6 @@ function Uninstall-FofaMap {
             Remove-Item -LiteralPath $Tools -Recurse -Force
         } else { Write-Host 'Kept unmarked or externally linked tools directory.' }
     }
-    $RootMarker = Join-Path $TargetRoot '.fofamap-install'
-    if (Test-Path -LiteralPath $RootMarker) { Remove-Item -LiteralPath $RootMarker -Force }
     Write-Host 'Uninstalled. Source, settings, keys, results, reports and backups are preserved.' -ForegroundColor Green
     Write-Host 'Rerun the installer to install again. Reopen your terminal to refresh PATH.'
 }

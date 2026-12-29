@@ -1,7 +1,7 @@
 {
   "name": "fofamap-agent-plugin",
-  "version": "2.0.2",
-  "description": "Cross-host FofaMap MCP and Agent Skill bundle.",
+  "version": "2.0.3",
+  "description": "Cross-host FofaMap MCP and Agent Skill bundle with offline HTML organization and asset maps.",
   "license": "Apache-2.0",
   "private": true
 }

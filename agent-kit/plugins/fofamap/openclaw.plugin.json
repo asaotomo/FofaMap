@@ -1,8 +1,8 @@
 {
   "id": "fofamap",
   "name": "FofaMap",
-  "version": "2.0.2",
-  "description": "Safe FOFA asset research through FofaMap MCP and Agent Skills.",
+  "version": "2.0.3",
+  "description": "Review FOFA evidence and explore offline organization and asset maps with FofaMap MCP and Agent Skill.",
   "configSchema": {
     "type": "object",
     "additionalProperties": false,

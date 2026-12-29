@@ -81,6 +81,16 @@ def membership_from_account(user_info: dict[str, Any] | None) -> Membership | No
     return membership_for(data.get("vip_level", data.get("level")))
 
 
+_FIELD_TIER_RANK = {"registered": 0, "personal": 1, "professional": 2, "business": 3, "enterprise": 4}
+
+
+def field_tier_at_least(vip_level: Any, required: str) -> bool:
+    """Check a membership tier against a query-field requirement without assuming unknown access."""
+    membership = membership_for(vip_level)
+    current = (membership.field_tier if membership is not None else None) or "registered"
+    return _FIELD_TIER_RANK.get(current, 0) >= _FIELD_TIER_RANK.get(required, 99)
+
+
 def membership_catalog() -> list[dict[str, Any]]:
     return [MEMBERSHIPS[level].as_dict() for level in sorted(MEMBERSHIPS)]
 
