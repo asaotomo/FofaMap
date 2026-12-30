@@ -5,6 +5,13 @@
 </p>
 
 <p align="center">
+  <a href="https://github.com/asaotomo/FofaMap/releases/tag/v2.0.3"><img src="https://cdn.jsdelivr.net/gh/asaotomo/FofaMap@0a3c8fdfb7956d37b40c0f59b4a9a88e695870a3/docs/assets/readme/brand/badge-version.svg" alt="版本 2.0.3"></a>
+  <img src="https://cdn.jsdelivr.net/gh/asaotomo/FofaMap@0a3c8fdfb7956d37b40c0f59b4a9a88e695870a3/docs/assets/readme/brand/badge-platforms.svg" alt="Windows、macOS、Linux">
+  <a href="#mcp"><img src="https://cdn.jsdelivr.net/gh/asaotomo/FofaMap@0a3c8fdfb7956d37b40c0f59b4a9a88e695870a3/docs/assets/readme/brand/badge-mcp.svg" alt="37 个 MCP 工具"></a>
+  <a href="LICENSE"><img src="https://cdn.jsdelivr.net/gh/asaotomo/FofaMap@0a3c8fdfb7956d37b40c0f59b4a9a88e695870a3/docs/assets/readme/brand/badge-license.svg" alt="Apache 2.0"></a>
+</p>
+
+<p align="center">
   <strong>简体中文</strong> · <a href="README_EN.md">English</a> &nbsp; · &nbsp;
   <a href="https://github.com/asaotomo/FofaMap/releases/download/v2.0.3/FofaMap-2.0.3-source.zip"><strong>下载 2.0.3</strong></a> ·
   <a href="https://github.com/asaotomo/FofaMap/releases/download/v2.0.3/FofaMap-2.0.3-offline-demo.zip"><strong>离线示例 ZIP</strong></a> ·
@@ -17,13 +24,6 @@
 
 <p align="center">
   <img src="https://cdn.jsdelivr.net/gh/asaotomo/FofaMap@99f793911f98e186924a494b8e0eb30638f25680/docs/assets/readme/2.0.3/zh/poster.png" width="100%" alt="FofaMap 2.0.3 · 证据驱动的 AI 资产测绘与安全研判 · 组织与资产关系图谱">
-</p>
-
-<p align="center">
-  <a href="https://github.com/asaotomo/FofaMap/releases/tag/v2.0.3"><img src="https://cdn.jsdelivr.net/gh/asaotomo/FofaMap@0a3c8fdfb7956d37b40c0f59b4a9a88e695870a3/docs/assets/readme/brand/badge-version.svg" alt="版本 2.0.3"></a>
-  <img src="https://cdn.jsdelivr.net/gh/asaotomo/FofaMap@0a3c8fdfb7956d37b40c0f59b4a9a88e695870a3/docs/assets/readme/brand/badge-platforms.svg" alt="Windows、macOS、Linux">
-  <a href="#mcp"><img src="https://cdn.jsdelivr.net/gh/asaotomo/FofaMap@0a3c8fdfb7956d37b40c0f59b4a9a88e695870a3/docs/assets/readme/brand/badge-mcp.svg" alt="37 个 MCP 工具"></a>
-  <a href="LICENSE"><img src="https://cdn.jsdelivr.net/gh/asaotomo/FofaMap@0a3c8fdfb7956d37b40c0f59b4a9a88e695870a3/docs/assets/readme/brand/badge-license.svg" alt="Apache 2.0"></a>
 </p>
 
 **FofaMap** 是一款面向安全团队的工具，专注于**证据驱动的 AI 资产测绘与安全研判**。它将网络空间搜索引擎 FOFA 的索引记录整理成可核对的资产台账。已有查询条件，可以直接用终端向导或命令行。需要拆解多步任务，可以让 AI 规划，再按执行记录检查范围、用量和遗漏。交付的 HTML 报告用浏览器就能打开。
