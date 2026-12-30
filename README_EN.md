@@ -1,52 +1,49 @@
-<h1 align="center">FofaMap 2.0.3</h1>
-<p align="center"><strong>Review your FOFA inventory with optional AI assistance and trace findings back to the source rows.</strong></p>
 <p align="center">
-  <a href="https://github.com/asaotomo/FofaMap/releases/tag/v2.0.3"><img src="docs/assets/readme/brand/badge-version.svg" alt="Version 2.0.3"></a>
-  <img src="docs/assets/readme/brand/badge-platforms.svg" alt="Windows, macOS and Linux">
-  <a href="#mcp"><img src="docs/assets/readme/brand/badge-mcp.svg" alt="37 MCP tools"></a>
-  <a href="LICENSE"><img src="docs/assets/readme/brand/badge-license.svg" alt="Apache 2.0"></a>
-</p>
-<p align="center">
-  <a href="README.md">Simplified Chinese</a> · <strong>English</strong>
-</p>
-<p align="center">
+  <a href="README.md">Simplified Chinese</a> · <strong>English</strong> &nbsp; · &nbsp;
   <a href="https://github.com/asaotomo/FofaMap/releases/download/v2.0.3/FofaMap-2.0.3-source.zip"><strong>Download 2.0.3</strong></a> ·
-  <a href="https://raw.githubusercontent.com/asaotomo/FofaMap/0a3c8fdfb7956d37b40c0f59b4a9a88e695870a3/docs/assets/readme/2.0.3/report-samples.zip"><strong>Offline demo ZIP</strong></a> ·
+  <a href="https://cdn.jsdelivr.net/gh/asaotomo/FofaMap@0a3c8fdfb7956d37b40c0f59b4a9a88e695870a3/docs/assets/readme/2.0.3/report-samples.zip"><strong>Offline demo ZIP</strong></a> ·
   <a href="#install">Quick start</a> ·
-  <a href="#agent-install">Connect an assistant</a> ·
+  <a href="#agent-install">MCP &amp; Skill</a> ·
   <a href="docs/USER_GUIDE_EN.md">User guide</a> ·
   <a href="https://github.com/asaotomo/FofaMap/releases/tag/v2.0.3">Release notes</a>
 </p>
 
-FofaMap helps security teams reconcile records from the FOFA search index with their own asset inventory. Use the terminal wizard or CLI for a known query. For a multi-step review, an optional AI assistant can plan the work and show which steps ran. Anyone on your team can open the resulting HTML report in a browser.
+<h1 align="center"><img src="https://cdn.jsdelivr.net/gh/asaotomo/FofaMap@99f793911f98e186924a494b8e0eb30638f25680/docs/assets/readme/2.0.3/en/poster.png" width="100%" alt="FofaMap 2.0.3 · Evidence-Driven AI Asset Discovery and Security Analysis · Organization and Asset Map"></h1>
 
-![English report overview showing 100 matches, 26 sample records, 12 high-confidence rows and 6 needing review](https://raw.githubusercontent.com/asaotomo/FofaMap/0a3c8fdfb7956d37b40c0f59b4a9a88e695870a3/docs/assets/readme/2.0.3/en/overview.png)
+<p align="center">
+  <a href="https://github.com/asaotomo/FofaMap/releases/tag/v2.0.3"><img src="https://cdn.jsdelivr.net/gh/asaotomo/FofaMap@0a3c8fdfb7956d37b40c0f59b4a9a88e695870a3/docs/assets/readme/brand/badge-version.svg" alt="Version 2.0.3"></a>
+  <img src="https://cdn.jsdelivr.net/gh/asaotomo/FofaMap@0a3c8fdfb7956d37b40c0f59b4a9a88e695870a3/docs/assets/readme/brand/badge-platforms.svg" alt="Windows, macOS and Linux">
+  <a href="#mcp"><img src="https://cdn.jsdelivr.net/gh/asaotomo/FofaMap@0a3c8fdfb7956d37b40c0f59b4a9a88e695870a3/docs/assets/readme/brand/badge-mcp.svg" alt="37 MCP tools"></a>
+  <a href="LICENSE"><img src="https://cdn.jsdelivr.net/gh/asaotomo/FofaMap@0a3c8fdfb7956d37b40c0f59b4a9a88e695870a3/docs/assets/readme/brand/badge-license.svg" alt="Apache 2.0"></a>
+</p>
 
-**If a query matches 100 records, how many can you review?** This sample contains 26. The other 74 never entered the sample. All report screenshots below come from this same fictional inventory. The terminal screenshots show FofaMap 2.0.3 running on macOS.
+**FofaMap** supports evidence-driven AI asset discovery and security analysis. It helps security teams reconcile records from the FOFA search index with their own asset inventory. Use the terminal wizard or CLI for a known query. For a multi-step review, an optional AI assistant can plan the work and show which steps ran. Anyone on your team can open the resulting HTML report in a browser.
 
 <a id="whats-new"></a>
 <a id="organization-map"></a>
 
 ## Try the new map without an account
 
-[Download the sample reports (about 132 KB)](https://raw.githubusercontent.com/asaotomo/FofaMap/0a3c8fdfb7956d37b40c0f59b4a9a88e695870a3/docs/assets/readme/2.0.3/report-samples.zip), extract the ZIP and open `security-review.en.html` in a browser. If you already have the full release, the file is in `examples/reports/`. Each report works offline on its own. Keep both files together to switch languages.
+[Download the sample reports (about 132 KB)](https://cdn.jsdelivr.net/gh/asaotomo/FofaMap@0a3c8fdfb7956d37b40c0f59b4a9a88e695870a3/docs/assets/readme/2.0.3/report-samples.zip), extract the ZIP and open `security-review.en.html` in a browser. If you already have the full release, the file is in `examples/reports/`. Each report works offline on its own. Keep both files together to switch languages.
+
+The report screenshots show the fictional inventory in the release package. The terminal screenshots show FofaMap 2.0.3 running on macOS.
 
 1. **Reconcile the totals.** Open **Relationships → Full screen**. Of 26 rows, 24 are linked. Select **Needs review · 2**. Two organizations list `berth.test`, while none lists `unlisted.test`. The shared row counts once.
 2. **Check the evidence.** Switch to **Asset graph** and expand `quaynest.test`. The side panel shows why six records were grouped under Quaynest. Their organization names match. You can also inspect each host, port and protocol.
 3. **Verify the rows.** Select **View table · 6 rows**. You should see the original rows 7 through 12. Filter for `site-09` to narrow the table to one row. **Clear filters** restores all 26.
 
-![English asset graph with the quaynest.test branch expanded, six hosts and a link to the source table](https://raw.githubusercontent.com/asaotomo/FofaMap/0a3c8fdfb7956d37b40c0f59b4a9a88e695870a3/docs/assets/readme/2.0.3/en/branch.png)
+![English asset graph with the quaynest.test branch expanded, six hosts and a link to the source table](https://cdn.jsdelivr.net/gh/asaotomo/FofaMap@0a3c8fdfb7956d37b40c0f59b4a9a88e695870a3/docs/assets/readme/2.0.3/en/branch.png)
 
 <details>
 <summary>See the full organization map and the six source rows</summary>
 
-![All assets view showing six entities, 24 linked rows and two rows needing review](https://raw.githubusercontent.com/asaotomo/FofaMap/0a3c8fdfb7956d37b40c0f59b4a9a88e695870a3/docs/assets/readme/2.0.3/en/map.png)
+![All assets view showing six entities, 24 linked rows and two rows needing review](https://cdn.jsdelivr.net/gh/asaotomo/FofaMap@0a3c8fdfb7956d37b40c0f59b4a9a88e695870a3/docs/assets/readme/2.0.3/en/map.png)
 
-![Filtered source table showing the original row numbers 7 through 12](https://raw.githubusercontent.com/asaotomo/FofaMap/0a3c8fdfb7956d37b40c0f59b4a9a88e695870a3/docs/assets/readme/2.0.3/en/rows.png)
+![Filtered source table showing the original row numbers 7 through 12](https://cdn.jsdelivr.net/gh/asaotomo/FofaMap@0a3c8fdfb7956d37b40c0f59b4a9a88e695870a3/docs/assets/readme/2.0.3/en/rows.png)
 
 </details>
 
-**Why does the overview say six need review when the map shows two?** The overview counts four unverified rows and two candidates by confidence level. The map counts rows that cannot be assigned to a single organization. Read the confidence labels alongside the grouping evidence. Confirm ownership with internal records and the responsible team. A link in the map cannot establish a vulnerability.
+**Why does the [overview](#reports) say six need review when the map shows two?** The overview counts four unverified rows and two candidates by confidence level. The map counts rows that cannot be assigned to a single organization. Read the confidence labels alongside the grouping evidence. Confirm ownership with internal records and the responsible team. A link in the map cannot establish a vulnerability.
 
 <a id="choose"></a>
 
@@ -84,7 +81,7 @@ After the first launch, run the command for your platform in the extracted folde
 - Windows PowerShell — `.\.venv\Scripts\python.exe .\scripts\check_installation.py`
 - macOS / Linux — `.venv/bin/python scripts/check_installation.py`
 
-![Local macOS check showing version 2.0.3, 37 MCP tools and Installation check PASS](https://raw.githubusercontent.com/asaotomo/FofaMap/0a3c8fdfb7956d37b40c0f59b4a9a88e695870a3/docs/assets/readme/2.0.3/check.png)
+![Local macOS check showing version 2.0.3, 37 MCP tools and Installation check PASS](https://cdn.jsdelivr.net/gh/asaotomo/FofaMap@0a3c8fdfb7956d37b40c0f59b4a9a88e695870a3/docs/assets/readme/2.0.3/check.png)
 
 </details>
 
@@ -100,7 +97,7 @@ After the first launch, run the command for your platform in the extracted folde
 3. **Return to the main menu and select 2 · Asset search.** Enter a FOFA expression within your authorized scope. Choose **Use configured fixed fields** and answer **N** to keep your page, history and export settings. If prompted about liveness checks and Nuclei scanning, answer **N** to each separately.
 4. **Read the result.** Compare total matches with rows retrieved. If you saved the results, follow the path shown in the terminal. Check the default folder under **8 → 7 → 2**. An ordinary asset search exports rows. Use the sample above to try the interactive map.
 
-![English main menu in a macOS terminal with Asset search selected](https://raw.githubusercontent.com/asaotomo/FofaMap/0a3c8fdfb7956d37b40c0f59b4a9a88e695870a3/docs/assets/readme/2.0.3/en/menu.png)
+![English main menu in a macOS terminal with Asset search selected](https://cdn.jsdelivr.net/gh/asaotomo/FofaMap@0a3c8fdfb7956d37b40c0f59b4a9a88e695870a3/docs/assets/readme/2.0.3/en/menu.png)
 
 > **Protect your keys.** The wizard tries the system keychain first. If it offers to save a key as plain text in YAML, choose **N** to decline and supply `FOFA_API_KEY` through a secure environment instead. Keep credentials out of chat, command arguments, screenshots and issues.
 
@@ -137,6 +134,10 @@ For recurring reviews, record the source and observation date. A FOFA update tim
 <a id="evidence"></a>
 
 ## Three checks before sharing
+
+![English report overview showing 100 matches, 26 sample records, 12 high-confidence rows and 6 needing review](https://cdn.jsdelivr.net/gh/asaotomo/FofaMap@0a3c8fdfb7956d37b40c0f59b4a9a88e695870a3/docs/assets/readme/2.0.3/en/overview.png)
+
+**If a query matches 100 records, how many can you review?** The report contains 26 rows. It gives you no basis for assessing the other 74.
 
 | Check | What to look for |
 | --- | --- |

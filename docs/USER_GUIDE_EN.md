@@ -2,7 +2,7 @@
 
 [Product overview](../README_EN.md) · **English** · [Simplified Chinese](USER_GUIDE.md)
 
-[Download the offline demo](https://raw.githubusercontent.com/asaotomo/FofaMap/0a3c8fdfb7956d37b40c0f59b4a9a88e695870a3/docs/assets/readme/2.0.3/report-samples.zip) and open `security-review.en.html` before you install anything. The report uses fictional data. The terminal captures show the English interface running on macOS. Switch languages via **8 → 5**.
+[Download the offline demo](https://cdn.jsdelivr.net/gh/asaotomo/FofaMap@0a3c8fdfb7956d37b40c0f59b4a9a88e695870a3/docs/assets/readme/2.0.3/report-samples.zip) and open `security-review.en.html` before you install anything. The report uses fictional data. The terminal captures show the English interface running on macOS. Switch languages via **8 → 5**.
 
 | Get started | Reports and integrations | Administration |
 | --- | --- | --- |
@@ -53,7 +53,7 @@ For Windows issues, see the [Windows walkthrough and troubleshooting](INSTALL_WI
 
 After the first launch, run `.venv/bin/python scripts/check_installation.py` on macOS/Linux or `.\.venv\Scripts\python.exe .\scripts\check_installation.py` in Windows PowerShell from the extracted folder.
 
-![Local CLI and MCP checks on macOS, showing 37 tools and Installation check PASS](https://raw.githubusercontent.com/asaotomo/FofaMap/0a3c8fdfb7956d37b40c0f59b4a9a88e695870a3/docs/assets/readme/2.0.3/check.png)
+![Local CLI and MCP checks on macOS, showing 37 tools and Installation check PASS](https://cdn.jsdelivr.net/gh/asaotomo/FofaMap@0a3c8fdfb7956d37b40c0f59b4a9a88e695870a3/docs/assets/readme/2.0.3/check.png)
 
 <a id="configure"></a>
 
@@ -105,7 +105,7 @@ fofamap
 
 Use the arrow keys to select an item, **Enter** to confirm and **Esc** to go back. In **Settings → Preferences**, check the saved page limit and connection policy before your first run. The screenshot shows the defaults on a fresh installation.
 
-![English preferences on macOS, showing direct connections off](https://raw.githubusercontent.com/asaotomo/FofaMap/0a3c8fdfb7956d37b40c0f59b4a9a88e695870a3/docs/assets/readme/2.0.3/en/preferences.png)
+![English preferences on macOS, showing direct connections off](https://cdn.jsdelivr.net/gh/asaotomo/FofaMap@0a3c8fdfb7956d37b40c0f59b4a9a88e695870a3/docs/assets/readme/2.0.3/en/preferences.png)
 
 ### Or copy a command: three records, no scan
 
@@ -580,7 +580,7 @@ fofamap
 
 ### Reports and output files
 
-![English sample asset report open in Chromium, showing 26 rows and confidence levels](https://raw.githubusercontent.com/asaotomo/FofaMap/0a3c8fdfb7956d37b40c0f59b4a9a88e695870a3/docs/assets/readme/2.0.3/en/overview.png)
+![English sample asset report open in Chromium, showing 26 rows and confidence levels](https://cdn.jsdelivr.net/gh/asaotomo/FofaMap@0a3c8fdfb7956d37b40c0f59b4a9a88e695870a3/docs/assets/readme/2.0.3/en/overview.png)
 
 Open the HTML file locally in a browser. The report contains its own data and works without a server. Try the [English sample](../examples/reports/security-review.en.html) or [Chinese sample](../examples/reports/security-review.html) with synthetic records. Save both in the same folder for the language switch.
 

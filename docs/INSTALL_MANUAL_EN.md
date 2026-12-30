@@ -21,6 +21,6 @@ fofamap --version
 
 After installation, run `.venv/bin/python scripts/check_installation.py` to verify the version and local MCP service without using account quota.
 
-![Local installation check on macOS](https://raw.githubusercontent.com/asaotomo/FofaMap/0a3c8fdfb7956d37b40c0f59b4a9a88e695870a3/docs/assets/readme/2.0.3/check.png)
+![Local installation check on macOS](https://cdn.jsdelivr.net/gh/asaotomo/FofaMap@0a3c8fdfb7956d37b40c0f59b4a9a88e695870a3/docs/assets/readme/2.0.3/check.png)
 
 The final line should say `FofaMap, version 2.0.3`. Activate `.venv` again in each new terminal, or call `.venv/bin/fofamap` directly. If the version differs, check the source directory and the active Python environment.

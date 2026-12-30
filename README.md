@@ -1,52 +1,49 @@
-<h1 align="center">FofaMap 2.0.3</h1>
-<p align="center"><strong>用 FOFA 盘点授权资产，让 AI 辅助研判，从关系图谱追溯原始记录。</strong></p>
 <p align="center">
-  <a href="https://github.com/asaotomo/FofaMap/releases/tag/v2.0.3"><img src="docs/assets/readme/brand/badge-version.svg" alt="版本 2.0.3"></a>
-  <img src="docs/assets/readme/brand/badge-platforms.svg" alt="Windows、macOS、Linux">
-  <a href="#mcp"><img src="docs/assets/readme/brand/badge-mcp.svg" alt="37 个 MCP 工具"></a>
-  <a href="LICENSE"><img src="docs/assets/readme/brand/badge-license.svg" alt="Apache 2.0"></a>
-</p>
-<p align="center">
-  <strong>简体中文</strong> · <a href="README_EN.md">English</a>
-</p>
-<p align="center">
+  <strong>简体中文</strong> · <a href="README_EN.md">English</a> &nbsp; · &nbsp;
   <a href="https://github.com/asaotomo/FofaMap/releases/download/v2.0.3/FofaMap-2.0.3-source.zip"><strong>下载 2.0.3</strong></a> ·
-  <a href="https://raw.githubusercontent.com/asaotomo/FofaMap/0a3c8fdfb7956d37b40c0f59b4a9a88e695870a3/docs/assets/readme/2.0.3/report-samples.zip"><strong>离线示例 ZIP</strong></a> ·
+  <a href="https://cdn.jsdelivr.net/gh/asaotomo/FofaMap@0a3c8fdfb7956d37b40c0f59b4a9a88e695870a3/docs/assets/readme/2.0.3/report-samples.zip"><strong>离线示例 ZIP</strong></a> ·
   <a href="#install">快速开始</a> ·
   <a href="#agent-install">接入 AI 助手</a> ·
   <a href="docs/USER_GUIDE.md">完整手册</a> ·
   <a href="https://github.com/asaotomo/FofaMap/releases/tag/v2.0.3">发布说明</a>
 </p>
 
-FOFA 是网络空间搜索引擎。FofaMap 帮安全团队把它的索引记录整理成可核对的资产台账。已有查询条件，可以直接用终端向导或命令行。需要拆解多步任务，可以让 AI 规划，再按执行记录检查范围、用量和遗漏。交付的 HTML 报告用浏览器就能打开。
+<h1 align="center"><img src="https://cdn.jsdelivr.net/gh/asaotomo/FofaMap@99f793911f98e186924a494b8e0eb30638f25680/docs/assets/readme/2.0.3/zh/poster.png" width="100%" alt="FofaMap 2.0.3 · 证据驱动的 AI 资产测绘与安全研判 · 组织与资产关系图谱"></h1>
 
-![中文离线报告概览，最大可见量 100，取回 26 条，高置信 12 条，待复核 6 条](https://raw.githubusercontent.com/asaotomo/FofaMap/0a3c8fdfb7956d37b40c0f59b4a9a88e695870a3/docs/assets/readme/2.0.3/zh/overview.png)
+<p align="center">
+  <a href="https://github.com/asaotomo/FofaMap/releases/tag/v2.0.3"><img src="https://cdn.jsdelivr.net/gh/asaotomo/FofaMap@0a3c8fdfb7956d37b40c0f59b4a9a88e695870a3/docs/assets/readme/brand/badge-version.svg" alt="版本 2.0.3"></a>
+  <img src="https://cdn.jsdelivr.net/gh/asaotomo/FofaMap@0a3c8fdfb7956d37b40c0f59b4a9a88e695870a3/docs/assets/readme/brand/badge-platforms.svg" alt="Windows、macOS、Linux">
+  <a href="#mcp"><img src="https://cdn.jsdelivr.net/gh/asaotomo/FofaMap@0a3c8fdfb7956d37b40c0f59b4a9a88e695870a3/docs/assets/readme/brand/badge-mcp.svg" alt="37 个 MCP 工具"></a>
+  <a href="LICENSE"><img src="https://cdn.jsdelivr.net/gh/asaotomo/FofaMap@0a3c8fdfb7956d37b40c0f59b4a9a88e695870a3/docs/assets/readme/brand/badge-license.svg" alt="Apache 2.0"></a>
+</p>
 
-**一条查询匹配了 100 条，能交付多少条？** 上图的示例只取回了 26 条。收件人可以逐条核对这 26 条，剩下的 74 条没有进入报告。下文的报告截图都来自同一份虚构台账，终端截图来自 macOS 上实际运行的 2.0.3。
+**FofaMap** 是一款面向安全团队的工具，专注于**证据驱动的 AI 资产测绘与安全研判**。它将网络空间搜索引擎 FOFA 的索引记录整理成可核对的资产台账。已有查询条件，可以直接用终端向导或命令行。需要拆解多步任务，可以让 AI 规划，再按执行记录检查范围、用量和遗漏。交付的 HTML 报告用浏览器就能打开。
 
 <a id="whats-new"></a>
 <a id="organization-map"></a>
 
 ## 先试新版图谱，无需安装或账号
 
-[下载两份示例报告（约 132 KB）](https://raw.githubusercontent.com/asaotomo/FofaMap/0a3c8fdfb7956d37b40c0f59b4a9a88e695870a3/docs/assets/readme/2.0.3/report-samples.zip)，解压后用浏览器打开 `security-review.html`。已下载完整包的用户可直接打开 `examples/reports/` 里的同名文件。单个文件就能离线使用，两份放在一起可以切换语言。
+[下载两份示例报告（约 132 KB）](https://cdn.jsdelivr.net/gh/asaotomo/FofaMap@0a3c8fdfb7956d37b40c0f59b4a9a88e695870a3/docs/assets/readme/2.0.3/report-samples.zip)，解压后用浏览器打开 `security-review.html`。已下载完整包的用户可直接打开 `examples/reports/` 里的同名文件。单个文件就能离线使用，两份放在一起可以切换语言。
+
+报告截图来自发布包内的虚构台账，终端截图来自 macOS 上实际运行的 FofaMap 2.0.3。
 
 1. **核对总数。** 进入 **关系图谱 → 全屏**。共 26 条，24 条已关联。点 **待归类 · 2**，可以看到 `berth.test` 同时出现在两家机构的资料中，`unlisted.test` 没有匹配到主体。共享记录只计一次。
 2. **看归类依据。** 切换到 **资产关系图谱**，展开 `quaynest.test`。右侧显示 6 条记录按组织名匹配到「远屿物流科技」，可以继续查看主机、端口和协议。
 3. **回到原表。** 点 **查看原表 · 6 条记录**，应看到第 7 至 12 行。筛选 `site-09`，只剩一行。点 **清除筛选** 恢复全部 26 行。
 
-![资产关系图谱中展开 quaynest.test，右侧显示组织名匹配和查看原表入口](https://raw.githubusercontent.com/asaotomo/FofaMap/0a3c8fdfb7956d37b40c0f59b4a9a88e695870a3/docs/assets/readme/2.0.3/zh/branch.png)
+![资产关系图谱中展开 quaynest.test，右侧显示组织名匹配和查看原表入口](https://cdn.jsdelivr.net/gh/asaotomo/FofaMap@0a3c8fdfb7956d37b40c0f59b4a9a88e695870a3/docs/assets/readme/2.0.3/zh/branch.png)
 
 <details>
 <summary>查看同一份报告的全局资产图和 6 条原始记录</summary>
 
-![全局资产图中的 6 个主体、24 条已关联记录与 2 条待归类记录](https://raw.githubusercontent.com/asaotomo/FofaMap/0a3c8fdfb7956d37b40c0f59b4a9a88e695870a3/docs/assets/readme/2.0.3/zh/map.png)
+![全局资产图中的 6 个主体、24 条已关联记录与 2 条待归类记录](https://cdn.jsdelivr.net/gh/asaotomo/FofaMap@0a3c8fdfb7956d37b40c0f59b4a9a88e695870a3/docs/assets/readme/2.0.3/zh/map.png)
 
-![从域名节点回到原表，保留第 7 至 12 行的原始编号](https://raw.githubusercontent.com/asaotomo/FofaMap/0a3c8fdfb7956d37b40c0f59b4a9a88e695870a3/docs/assets/readme/2.0.3/zh/rows.png)
+![从域名节点回到原表，保留第 7 至 12 行的原始编号](https://cdn.jsdelivr.net/gh/asaotomo/FofaMap@0a3c8fdfb7956d37b40c0f59b4a9a88e695870a3/docs/assets/readme/2.0.3/zh/rows.png)
 
 </details>
 
-**为什么概览待复核 6 条，图谱待归类只有 2 条？** 前者按证据强弱统计，包含 4 条待验证和 2 条候选。后者统计无法唯一分给某个主体的记录。置信度看文字标签，连线看分组依据。确认资产归属还要核对内部台账和责任人，确认漏洞需要独立证据。
+**为什么[概览](#reports)待复核 6 条，图谱待归类只有 2 条？** 前者按证据强弱统计，包含 4 条待验证和 2 条候选。后者统计无法唯一分给某个主体的记录。置信度看文字标签，连线看分组依据。确认资产归属还要核对内部台账和责任人，确认漏洞需要独立证据。
 
 <a id="choose"></a>
 
@@ -84,7 +81,7 @@ FOFA 是网络空间搜索引擎。FofaMap 帮安全团队把它的索引记录�
 - Windows PowerShell 用 `.\.venv\Scripts\python.exe .\scripts\check_installation.py`
 - macOS / Linux 用 `.venv/bin/python scripts/check_installation.py`
 
-![macOS 安装自检，版本 2.0.3，MCP 37 个工具，Installation check PASS](https://raw.githubusercontent.com/asaotomo/FofaMap/0a3c8fdfb7956d37b40c0f59b4a9a88e695870a3/docs/assets/readme/2.0.3/check.png)
+![macOS 安装自检，版本 2.0.3，MCP 37 个工具，Installation check PASS](https://cdn.jsdelivr.net/gh/asaotomo/FofaMap@0a3c8fdfb7956d37b40c0f59b4a9a88e695870a3/docs/assets/readme/2.0.3/check.png)
 
 </details>
 
@@ -100,7 +97,7 @@ FOFA 是网络空间搜索引擎。FofaMap 帮安全团队把它的索引记录�
 3. **回主菜单选 2 · 资产搜索。** 输入你有权复核的 FOFA 表达式，选「使用默认固定字段」。询问是否调整本次页数、历史数据和导出选项时选 **N**，沿用刚才的设置。若提示存活检测和 Nuclei 扫描，两项分别选 **N**。
 4. **核对结果。** 比较匹配总量和实际取回条数。选择保存时按终端输出路径找文件，默认目录可在 **8 → 7 → 2** 查看。普通搜索导出的是明细，体验图谱请用上方示例。
 
-![macOS 终端中的 FofaMap 主菜单，当前选中 2 资产搜索](https://raw.githubusercontent.com/asaotomo/FofaMap/0a3c8fdfb7956d37b40c0f59b4a9a88e695870a3/docs/assets/readme/2.0.3/zh/menu.png)
+![macOS 终端中的 FofaMap 主菜单，当前选中 2 资产搜索](https://cdn.jsdelivr.net/gh/asaotomo/FofaMap@0a3c8fdfb7956d37b40c0f59b4a9a88e695870a3/docs/assets/readme/2.0.3/zh/menu.png)
 
 > **保护密钥。** 向导优先使用系统钥匙串。若提示把 Key 明文写入 YAML，不接受明文存储时请明确选 **N**，改用安全注入的 `FOFA_API_KEY`。不要将密钥写入聊天、命令参数、截图或 Issue。
 
@@ -137,6 +134,10 @@ AI 依据完整需求选择工具和字段，本地校验语法、账号能力�
 <a id="evidence"></a>
 
 ## 交付前核对三件事
+
+![中文离线报告概览，最大可见量 100，取回 26 条，高置信 12 条，待复核 6 条](https://cdn.jsdelivr.net/gh/asaotomo/FofaMap@0a3c8fdfb7956d37b40c0f59b4a9a88e695870a3/docs/assets/readme/2.0.3/zh/overview.png)
+
+**一条查询匹配了 100 条，能交付多少条？** 这份示例只取回了 26 条。收件人可以逐条核对这 26 条，剩下的 74 条没有进入报告。
 
 | 要核对的内容 | 去哪里看 |
 | --- | --- |

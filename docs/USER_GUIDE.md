@@ -2,7 +2,7 @@
 
 [返回产品首页](../README.md) · **简体中文** · [English](USER_GUIDE_EN.md)
 
-可以先[下载离线示例包](https://raw.githubusercontent.com/asaotomo/FofaMap/0a3c8fdfb7956d37b40c0f59b4a9a88e695870a3/docs/assets/readme/2.0.3/report-samples.zip)，解压后打开 `security-review.html`。报告中的机构与记录均为虚构。终端配图来自 macOS 实际运行画面，按 **8 → 5** 可切换语言。
+可以先[下载离线示例包](https://cdn.jsdelivr.net/gh/asaotomo/FofaMap@0a3c8fdfb7956d37b40c0f59b4a9a88e695870a3/docs/assets/readme/2.0.3/report-samples.zip)，解压后打开 `security-review.html`。报告中的机构与记录均为虚构。终端配图来自 macOS 实际运行画面，按 **8 → 5** 可切换语言。
 
 | 入门与操作 | 报告与集成 | 管理与维护 |
 | --- | --- | --- |
@@ -51,7 +51,7 @@ bash start.sh --version
 
 首次启动后，在解压目录运行安装自检。macOS / Linux 使用 `.venv/bin/python scripts/check_installation.py`，Windows PowerShell 使用 `.\.venv\Scripts\python.exe .\scripts\check_installation.py`。
 
-![macOS 终端自检通过，程序以英文输出版本及 MCP 工具数](https://raw.githubusercontent.com/asaotomo/FofaMap/0a3c8fdfb7956d37b40c0f59b4a9a88e695870a3/docs/assets/readme/2.0.3/check.png)
+![macOS 终端自检通过，程序以英文输出版本及 MCP 工具数](https://cdn.jsdelivr.net/gh/asaotomo/FofaMap@0a3c8fdfb7956d37b40c0f59b4a9a88e695870a3/docs/assets/readme/2.0.3/check.png)
 
 Windows 遇到问题，按 [Windows 详细步骤与排错](INSTALL_WINDOWS.md)操作；macOS/Linux 可看 [手动安装说明](INSTALL_MANUAL.md)。再次运行安装器会提供修复和卸载，详见 [维护说明](#upgrade)。
 
@@ -105,7 +105,7 @@ fofamap
 
 方向键选择，回车确认，Esc 返回。首次操作前，请在「设置与维护 → 使用偏好」核对已保存的页数和主动连接开关。图中为全新安装时的默认值。
 
-![macOS 中文使用偏好，主动连接目标已关闭](https://raw.githubusercontent.com/asaotomo/FofaMap/0a3c8fdfb7956d37b40c0f59b4a9a88e695870a3/docs/assets/readme/2.0.3/zh/preferences.png)
+![macOS 中文使用偏好，主动连接目标已关闭](https://cdn.jsdelivr.net/gh/asaotomo/FofaMap@0a3c8fdfb7956d37b40c0f59b4a9a88e695870a3/docs/assets/readme/2.0.3/zh/preferences.png)
 
 ### 也可以复制命令：只取 3 条，不扫描
 
@@ -586,7 +586,7 @@ fofamap
 
 ### 报告与输出文件
 
-![在浏览器中打开中文示例资产报告，查看样本和置信度分级](https://raw.githubusercontent.com/asaotomo/FofaMap/0a3c8fdfb7956d37b40c0f59b4a9a88e695870a3/docs/assets/readme/2.0.3/zh/overview.png)
+![在浏览器中打开中文示例资产报告，查看样本和置信度分级](https://cdn.jsdelivr.net/gh/asaotomo/FofaMap@0a3c8fdfb7956d37b40c0f59b4a9a88e695870a3/docs/assets/readme/2.0.3/zh/overview.png)
 
 下载 HTML 文件后，用浏览器在本地打开即可，无需启动服务。[中文示例](../examples/reports/security-review.html)和[英文示例](../examples/reports/security-review.en.html)使用同一份虚构台账，把两个文件保存在同一目录即可切换语言。
 
