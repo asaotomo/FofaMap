@@ -1,3 +1,9 @@
+<h1 align="center">FofaMap 2.0.3<br>AI Asset Discovery &amp; Security Analysis</h1>
+
+<p align="center">
+  <strong>Turn a request or a query into authorized asset discovery, organized evidence and a report your team can review.</strong>
+</p>
+
 <p align="center">
   <a href="README.md">Simplified Chinese</a> · <strong>English</strong> &nbsp; · &nbsp;
   <a href="https://github.com/asaotomo/FofaMap/releases/download/v2.0.3/FofaMap-2.0.3-source.zip"><strong>Download 2.0.3</strong></a> ·
@@ -9,7 +15,9 @@
   <a href="https://github.com/asaotomo/FofaMap/releases/tag/v2.0.3">Release notes</a>
 </p>
 
-<h1 align="center"><img src="https://cdn.jsdelivr.net/gh/asaotomo/FofaMap@99f793911f98e186924a494b8e0eb30638f25680/docs/assets/readme/2.0.3/en/poster.png" width="100%" alt="FofaMap 2.0.3 · Evidence-Driven AI Asset Discovery and Security Analysis · Organization and Asset Map"></h1>
+<p align="center">
+  <img src="https://cdn.jsdelivr.net/gh/asaotomo/FofaMap@99f793911f98e186924a494b8e0eb30638f25680/docs/assets/readme/2.0.3/en/poster.png" width="100%" alt="FofaMap 2.0.3 · Evidence-Driven AI Asset Discovery and Security Analysis · Organization and Asset Map">
+</p>
 
 <p align="center">
   <a href="https://github.com/asaotomo/FofaMap/releases/tag/v2.0.3"><img src="https://cdn.jsdelivr.net/gh/asaotomo/FofaMap@0a3c8fdfb7956d37b40c0f59b4a9a88e695870a3/docs/assets/readme/brand/badge-version.svg" alt="Version 2.0.3"></a>

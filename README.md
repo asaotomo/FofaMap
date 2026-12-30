@@ -1,3 +1,9 @@
+<h1 align="center">FofaMap 2.0.3<br>证据驱动的 AI 资产测绘与安全研判</h1>
+
+<p align="center">
+  <strong>用一句话或一条查询，完成授权资产发现、证据整理与报告交付。</strong>
+</p>
+
 <p align="center">
   <strong>简体中文</strong> · <a href="README_EN.md">English</a> &nbsp; · &nbsp;
   <a href="https://github.com/asaotomo/FofaMap/releases/download/v2.0.3/FofaMap-2.0.3-source.zip"><strong>下载 2.0.3</strong></a> ·
@@ -9,7 +15,9 @@
   <a href="https://github.com/asaotomo/FofaMap/releases/tag/v2.0.3">发布说明</a>
 </p>
 
-<h1 align="center"><img src="https://cdn.jsdelivr.net/gh/asaotomo/FofaMap@99f793911f98e186924a494b8e0eb30638f25680/docs/assets/readme/2.0.3/zh/poster.png" width="100%" alt="FofaMap 2.0.3 · 证据驱动的 AI 资产测绘与安全研判 · 组织与资产关系图谱"></h1>
+<p align="center">
+  <img src="https://cdn.jsdelivr.net/gh/asaotomo/FofaMap@99f793911f98e186924a494b8e0eb30638f25680/docs/assets/readme/2.0.3/zh/poster.png" width="100%" alt="FofaMap 2.0.3 · 证据驱动的 AI 资产测绘与安全研判 · 组织与资产关系图谱">
+</p>
 
 <p align="center">
   <a href="https://github.com/asaotomo/FofaMap/releases/tag/v2.0.3"><img src="https://cdn.jsdelivr.net/gh/asaotomo/FofaMap@0a3c8fdfb7956d37b40c0f59b4a9a88e695870a3/docs/assets/readme/brand/badge-version.svg" alt="版本 2.0.3"></a>
