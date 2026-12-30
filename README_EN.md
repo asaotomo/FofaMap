@@ -2,6 +2,7 @@
   <a href="README.md">Simplified Chinese</a> · <strong>English</strong> &nbsp; · &nbsp;
   <a href="https://github.com/asaotomo/FofaMap/releases/download/v2.0.3/FofaMap-2.0.3-source.zip"><strong>Download 2.0.3</strong></a> ·
   <a href="https://github.com/asaotomo/FofaMap/releases/download/v2.0.3/FofaMap-2.0.3-offline-demo.zip"><strong>Offline demo ZIP</strong></a> ·
+  <a href="#organization-map">Map</a> ·
   <a href="#install">Quick start</a> ·
   <a href="#agent-install">MCP &amp; Skill</a> ·
   <a href="docs/USER_GUIDE_EN.md">User guide</a> ·
@@ -28,14 +29,24 @@
 
 The report screenshots show the fictional inventory in the release package. The terminal screenshots show FofaMap 2.0.3 running on macOS.
 
-1. **Reconcile the totals.** Open **Relationships → Full screen**. Of 26 rows, 24 are linked. Select **Needs review · 2**. Two organizations list `berth.test`, while none lists `unlisted.test`. The shared row counts once.
+### Organization overview
+
+Open **Relationships**. The default **Overview** shows Tidearc Group at the center, surrounded by the subsidiaries, branch and affiliated organization in the report. Select an entity to see its domains and how the report matched them.
+
+![Organization overview with Tidearc Group at the center, dashed lines to five other entities and two head office domains in the side panel](https://cdn.jsdelivr.net/gh/asaotomo/FofaMap@4816ab60a9ded9ba17dd66b398880553e006612a/docs/assets/readme/2.0.3/en/organization-overview.png)
+
+The head office has three rows each for `tidearc.test` and `fleet.test`. Select **View 6 rows** to check rows 1 through 6 in the source table. Dashed lines group entities in the report. They do not establish corporate control or asset ownership.
+
+### Asset graph
+
+1. **Reconcile the totals.** Under **Relationships**, select **Full screen** to open **All assets**. Of the 26 rows in the report, 24 are linked. Select **Needs review · 2**. Two organizations list `berth.test`, while none lists `unlisted.test`. The shared row counts once.
 2. **Check the evidence.** Switch to **Asset graph** and expand `quaynest.test`. The side panel shows why six records were grouped under Quaynest. Their organization names match. You can also inspect each host, port and protocol.
 3. **Verify the rows.** Select **View table · 6 rows**. You should see the original rows 7 through 12. Filter for `site-09` to narrow the table to one row. **Clear filters** restores all 26.
 
 ![English asset graph with the quaynest.test branch expanded, six hosts and a link to the source table](https://cdn.jsdelivr.net/gh/asaotomo/FofaMap@0a3c8fdfb7956d37b40c0f59b4a9a88e695870a3/docs/assets/readme/2.0.3/en/branch.png)
 
 <details>
-<summary>See the full organization map and the six source rows</summary>
+<summary>See the All assets view and the six source rows for quaynest.test</summary>
 
 ![All assets view showing six entities, 24 linked rows and two rows needing review](https://cdn.jsdelivr.net/gh/asaotomo/FofaMap@0a3c8fdfb7956d37b40c0f59b4a9a88e695870a3/docs/assets/readme/2.0.3/en/map.png)
 
@@ -43,7 +54,7 @@ The report screenshots show the fictional inventory in the release package. The 
 
 </details>
 
-**Why does the [overview](#reports) say six need review when the map shows two?** The overview counts four unverified rows and two candidates by confidence level. The map counts rows that cannot be assigned to a single organization. Read the confidence labels alongside the grouping evidence. Confirm ownership with internal records and the responsible team. A link in the map cannot establish a vulnerability.
+**Why does the [report overview](#reports) flag six rows for review when the map shows two?** The overview counts four unverified rows and two candidates by confidence level. The map counts rows that cannot be assigned to a single organization. Read the confidence labels alongside the grouping evidence. Confirm ownership with internal records and the responsible team. A link in the map cannot establish a vulnerability.
 
 <a id="choose"></a>
 

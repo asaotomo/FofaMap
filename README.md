@@ -2,6 +2,7 @@
   <strong>简体中文</strong> · <a href="README_EN.md">English</a> &nbsp; · &nbsp;
   <a href="https://github.com/asaotomo/FofaMap/releases/download/v2.0.3/FofaMap-2.0.3-source.zip"><strong>下载 2.0.3</strong></a> ·
   <a href="https://github.com/asaotomo/FofaMap/releases/download/v2.0.3/FofaMap-2.0.3-offline-demo.zip"><strong>离线示例 ZIP</strong></a> ·
+  <a href="#organization-map">组织全景</a> ·
   <a href="#install">快速开始</a> ·
   <a href="#agent-install">接入 AI 助手</a> ·
   <a href="docs/USER_GUIDE.md">完整手册</a> ·
@@ -28,14 +29,24 @@
 
 报告截图来自发布包内的虚构台账，终端截图来自 macOS 上实际运行的 FofaMap 2.0.3。
 
-1. **核对总数。** 进入 **关系图谱 → 全屏**。共 26 条，24 条已关联。点 **待归类 · 2**，可以看到 `berth.test` 同时出现在两家机构的资料中，`unlisted.test` 没有匹配到主体。共享记录只计一次。
+### 组织全景
+
+打开 **关系图谱**，默认显示 **组织全景**。图中央是星汐航运集团，周围是同一份报告中的子公司、分支机构和关联机构。点任一主体，就能在右侧查看域名和匹配依据。
+
+![组织全景以星汐航运集团为中心，虚线连接另外 5 个主体，右侧列出总部的两个域名和 6 条记录](https://cdn.jsdelivr.net/gh/asaotomo/FofaMap@4816ab60a9ded9ba17dd66b398880553e006612a/docs/assets/readme/2.0.3/zh/organization-overview.png)
+
+选中集团总部时，`tidearc.test` 和 `fleet.test` 各有 3 条记录。点 **查看 6 条资产记录**，可核对原表第 1 至 6 行。虚线表示报告分组，不能据此判断控股关系或资产归属。
+
+### 资产关系图谱
+
+1. **核对总数。** 在 **关系图谱** 中点 **全屏**，进入 **全局资产**。整份报告共 26 条记录，24 条已关联。点 **待归类 · 2**，可以看到 `berth.test` 同时出现在两家机构的资料中，`unlisted.test` 没有匹配到主体。共享记录只计一次。
 2. **看归类依据。** 切换到 **资产关系图谱**，展开 `quaynest.test`。右侧显示 6 条记录按组织名匹配到「远屿物流科技」，可以继续查看主机、端口和协议。
 3. **回到原表。** 点 **查看原表 · 6 条记录**，应看到第 7 至 12 行。筛选 `site-09`，只剩一行。点 **清除筛选** 恢复全部 26 行。
 
 ![资产关系图谱中展开 quaynest.test，右侧显示组织名匹配和查看原表入口](https://cdn.jsdelivr.net/gh/asaotomo/FofaMap@0a3c8fdfb7956d37b40c0f59b4a9a88e695870a3/docs/assets/readme/2.0.3/zh/branch.png)
 
 <details>
-<summary>查看同一份报告的全局资产图和 6 条原始记录</summary>
+<summary>查看全屏的全局资产图和 quaynest.test 的 6 条原始记录</summary>
 
 ![全局资产图中的 6 个主体、24 条已关联记录与 2 条待归类记录](https://cdn.jsdelivr.net/gh/asaotomo/FofaMap@0a3c8fdfb7956d37b40c0f59b4a9a88e695870a3/docs/assets/readme/2.0.3/zh/map.png)
 
@@ -43,7 +54,7 @@
 
 </details>
 
-**为什么[概览](#reports)待复核 6 条，图谱待归类只有 2 条？** 前者按证据强弱统计，包含 4 条待验证和 2 条候选。后者统计无法唯一分给某个主体的记录。置信度看文字标签，连线看分组依据。确认资产归属还要核对内部台账和责任人，确认漏洞需要独立证据。
+**为什么[报告概览](#reports)有 6 条待复核，图谱却只有 2 条待归类？** 前者按证据强弱统计，包含 4 条待验证和 2 条候选。后者统计无法唯一分给某个主体的记录。置信度看文字标签，连线看分组依据。确认资产归属还要核对内部台账和责任人，确认漏洞需要独立证据。
 
 <a id="choose"></a>
 
