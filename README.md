@@ -1,7 +1,7 @@
 <p align="center">
   <strong>简体中文</strong> · <a href="README_EN.md">English</a> &nbsp; · &nbsp;
   <a href="https://github.com/asaotomo/FofaMap/releases/download/v2.0.3/FofaMap-2.0.3-source.zip"><strong>下载 2.0.3</strong></a> ·
-  <a href="https://cdn.jsdelivr.net/gh/asaotomo/FofaMap@0a3c8fdfb7956d37b40c0f59b4a9a88e695870a3/docs/assets/readme/2.0.3/report-samples.zip"><strong>离线示例 ZIP</strong></a> ·
+  <a href="https://github.com/asaotomo/FofaMap/releases/download/v2.0.3/FofaMap-2.0.3-offline-demo.zip"><strong>离线示例 ZIP</strong></a> ·
   <a href="#install">快速开始</a> ·
   <a href="#agent-install">接入 AI 助手</a> ·
   <a href="docs/USER_GUIDE.md">完整手册</a> ·
@@ -24,7 +24,7 @@
 
 ## 先试新版图谱，无需安装或账号
 
-[下载两份示例报告（约 132 KB）](https://cdn.jsdelivr.net/gh/asaotomo/FofaMap@0a3c8fdfb7956d37b40c0f59b4a9a88e695870a3/docs/assets/readme/2.0.3/report-samples.zip)，解压后用浏览器打开 `security-review.html`。已下载完整包的用户可直接打开 `examples/reports/` 里的同名文件。单个文件就能离线使用，两份放在一起可以切换语言。
+[下载两份示例报告（约 132 KB）](https://github.com/asaotomo/FofaMap/releases/download/v2.0.3/FofaMap-2.0.3-offline-demo.zip)，解压后用浏览器打开 `security-review.html`。已下载完整包的用户可直接打开 `examples/reports/` 里的同名文件。单个文件就能离线使用，两份放在一起可以切换语言。
 
 报告截图来自发布包内的虚构台账，终端截图来自 macOS 上实际运行的 FofaMap 2.0.3。
 

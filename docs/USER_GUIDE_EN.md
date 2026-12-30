@@ -2,7 +2,7 @@
 
 [Product overview](../README_EN.md) · **English** · [Simplified Chinese](USER_GUIDE.md)
 
-[Download the offline demo](https://cdn.jsdelivr.net/gh/asaotomo/FofaMap@0a3c8fdfb7956d37b40c0f59b4a9a88e695870a3/docs/assets/readme/2.0.3/report-samples.zip) and open `security-review.en.html` before you install anything. The report uses fictional data. The terminal captures show the English interface running on macOS. Switch languages via **8 → 5**.
+[Download the offline demo](https://github.com/asaotomo/FofaMap/releases/download/v2.0.3/FofaMap-2.0.3-offline-demo.zip) and open `security-review.en.html` before you install anything. The report uses fictional data. The terminal captures show the English interface running on macOS. Switch languages via **8 → 5**.
 
 | Get started | Reports and integrations | Administration |
 | --- | --- | --- |

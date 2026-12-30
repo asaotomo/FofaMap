@@ -1,7 +1,7 @@
 <p align="center">
   <a href="README.md">Simplified Chinese</a> · <strong>English</strong> &nbsp; · &nbsp;
   <a href="https://github.com/asaotomo/FofaMap/releases/download/v2.0.3/FofaMap-2.0.3-source.zip"><strong>Download 2.0.3</strong></a> ·
-  <a href="https://cdn.jsdelivr.net/gh/asaotomo/FofaMap@0a3c8fdfb7956d37b40c0f59b4a9a88e695870a3/docs/assets/readme/2.0.3/report-samples.zip"><strong>Offline demo ZIP</strong></a> ·
+  <a href="https://github.com/asaotomo/FofaMap/releases/download/v2.0.3/FofaMap-2.0.3-offline-demo.zip"><strong>Offline demo ZIP</strong></a> ·
   <a href="#install">Quick start</a> ·
   <a href="#agent-install">MCP &amp; Skill</a> ·
   <a href="docs/USER_GUIDE_EN.md">User guide</a> ·
@@ -24,7 +24,7 @@
 
 ## Try the new map without an account
 
-[Download the sample reports (about 132 KB)](https://cdn.jsdelivr.net/gh/asaotomo/FofaMap@0a3c8fdfb7956d37b40c0f59b4a9a88e695870a3/docs/assets/readme/2.0.3/report-samples.zip), extract the ZIP and open `security-review.en.html` in a browser. If you already have the full release, the file is in `examples/reports/`. Each report works offline on its own. Keep both files together to switch languages.
+[Download the sample reports (about 132 KB)](https://github.com/asaotomo/FofaMap/releases/download/v2.0.3/FofaMap-2.0.3-offline-demo.zip), extract the ZIP and open `security-review.en.html` in a browser. If you already have the full release, the file is in `examples/reports/`. Each report works offline on its own. Keep both files together to switch languages.
 
 The report screenshots show the fictional inventory in the release package. The terminal screenshots show FofaMap 2.0.3 running on macOS.
 

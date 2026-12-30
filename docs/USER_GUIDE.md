@@ -2,7 +2,7 @@
 
 [返回产品首页](../README.md) · **简体中文** · [English](USER_GUIDE_EN.md)
 
-可以先[下载离线示例包](https://cdn.jsdelivr.net/gh/asaotomo/FofaMap@0a3c8fdfb7956d37b40c0f59b4a9a88e695870a3/docs/assets/readme/2.0.3/report-samples.zip)，解压后打开 `security-review.html`。报告中的机构与记录均为虚构。终端配图来自 macOS 实际运行画面，按 **8 → 5** 可切换语言。
+可以先[下载离线示例包](https://github.com/asaotomo/FofaMap/releases/download/v2.0.3/FofaMap-2.0.3-offline-demo.zip)，解压后打开 `security-review.html`。报告中的机构与记录均为虚构。终端配图来自 macOS 实际运行画面，按 **8 → 5** 可切换语言。
 
 | 入门与操作 | 报告与集成 | 管理与维护 |
 | --- | --- | --- |
