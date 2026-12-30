@@ -6,7 +6,7 @@ Run `.\start.bat --version` in PowerShell to check this folder's version. If dow
 
 Press Esc to skip the account step and open the menu. This screenshot shows Windows Terminal on Windows 11 ARM.
 
-![FofaMap 2.0.3 in an English session on Windows 11](https://cdn.jsdelivr.net/gh/asaotomo/FofaMap@v2.0.3/docs/assets/readme/2.0.3/windows-en.png)
+![FofaMap 2.0.3 in an English session on Windows 11](assets/readme/2.0.3/windows-en.png)
 
 ## Optional installation manager
 
@@ -14,7 +14,7 @@ Choose Chinese / English as the first installer step. The account guide and futu
 
 The installer supports install, repair and uninstall: first use offers Install; existing installations offer Repair or Uninstall; `0` cancels. Repair reinstalls dependencies and restores the command. Offline uninstall needs no Python and retains source, settings, keys, results, reports, databases and backups. Automation: `install.bat -Action install|repair|uninstall` (Windows) or `bash install.sh --action install|repair|uninstall` (macOS/Linux); the pipe denotes alternatives and is not part of the command. See [installation management](../README_EN.md#install-repair-and-uninstall).
 
-[中文](INSTALL_WINDOWS.md) · [Back to README](../README_EN.md#install)
+[Simplified Chinese](INSTALL_WINDOWS.md) · [Back to README](../README_EN.md#install)
 
 Double-click `install.bat` in the extracted source directory. It registers the current user's PATH; open a new CMD/PowerShell window and run `fofamap` from any directory, or double-click `start.bat`. First use or damaged configuration opens account setup immediately after installation, followed by verification and optional model setup. The installer chooses compatible x64 Python, including on Windows 11 ARM. Manual steps below are for troubleshooting and custom environments.
 
@@ -77,7 +77,7 @@ Continue after `FofaMap, version 2.0.3` appears. `Successfully installed` indica
 
 Credential storage and model settings follow the [initialization section](../README_EN.md#configure). Keep keys out of screenshots, chats, and example files.
 
-**Step 5: run a first query.** The wizard is the easiest starting point: run the command below, choose ordinary asset search, paste `domain="baidu.com"`, set the page limit to 1, choose configured or smart fields, skip advanced history/export options, and decline Nuclei scanning. Page size follows your preferences; use the command below for an explicit three-record cap. Text entered inside the wizard does not pass through PowerShell’s quote parser.
+**Step 5. Check the settings for your first session.** In the wizard, check page and row limits under **8 → 7 → 1** and turn off direct connections under **8 → 7 → 3**. Use only your authorized scope. Select fixed fields and decline both liveness checks and scanning if prompted. [See the full walkthrough](../README_EN.md#first-query).
 
 ```powershell
 .\.venv\Scripts\fofamap.exe
@@ -86,7 +86,7 @@ Credential storage and model settings follow the [initialization section](../REA
 For a copyable command, the following works with **Windows PowerShell 5.1 and PowerShell 7** parsing. `--%` is Windows PowerShell’s stop-parsing token; `\"` passes literal quotes to the executable. **Copy the entire line without line breaks, PowerShell variables, or a trailing pipeline.** See [Microsoft’s argument-parsing documentation](https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.core/about/about_parsing).
 
 ```powershell
-.\.venv\Scripts\fofamap.exe --% -q domain=\"baidu.com\" -f host,ip,port,title --size 3 --pages 1 --max-records 3 --no-check-alive --no-full --no-save
+.\.venv\Scripts\fofamap.exe --% -q domain=\"example.com\" -f host,ip,port,title --size 3 --pages 1 --max-records 3 --no-check-alive --no-full --no-save
 ```
 
 This reads FOFA’s index, returns at most three records, and performs no liveness checks or scans. Assess the result table or explicit upstream error; no matches alone do not indicate an installation failure.

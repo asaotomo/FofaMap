@@ -10,7 +10,7 @@
 
 ### macOS / Linux：四步安装
 
-以下命令逐行执行。截图来自一份全新隔离源码目录的实际安装。
+在解压目录逐行执行，使用兼容的 64 位 Python 3.10–3.13。
 
 ```bash
 python3 -m venv .venv
@@ -19,11 +19,8 @@ python -m pip install -e .
 fofamap --version
 ```
 
-<details>
+安装后可运行 `.venv/bin/python scripts/check_installation.py` 验证版本与本地 MCP 服务，无需消耗账号额度。
 
-<summary>查看实操结果：macOS / Linux：四步安装</summary>
-
-
-</details>
+![macOS 上安装自检通过](https://raw.githubusercontent.com/asaotomo/FofaMap/0a3c8fdfb7956d37b40c0f59b4a9a88e695870a3/docs/assets/readme/2.0.3/check.png)
 
 最后看到 `FofaMap, version 2.0.3` 才表示版本对了。每次新开终端，要在项目目录重新激活 `.venv`；也可直接运行 `.venv/bin/fofamap`。如果版本号不符，请核对源码目录和 Python 环境。

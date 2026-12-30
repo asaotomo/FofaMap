@@ -6,7 +6,7 @@
 
 在 Windows 11 ARM 的 Windows Terminal 中，按 Esc 跳过账号后会直接看到主菜单。
 
-![FofaMap 2.0.3 中文版在 Windows 11 的实测界面](https://cdn.jsdelivr.net/gh/asaotomo/FofaMap@v2.0.3/docs/assets/readme/2.0.3/windows-zh.png)
+![FofaMap 2.0.3 中文版在 Windows 11 的实测界面](assets/readme/2.0.3/windows-zh.png)
 
 ## 可选的安装管理器
 
@@ -77,7 +77,7 @@ py -3 -m venv .venv
 
 凭据存储方式、模型设置与下文[初始化说明](../README.md#configure)一致。不要把密钥写进截图、聊天或示例文件。
 
-**第 5 步：做第一次查询。** 最容易上手的是交互向导：运行下面的命令，选择普通资产检索，粘贴 `domain="baidu.com"`，将页数设为 1，返回字段选默认固定字段或智能选择，历史数据/导出高级选项选 N，不选择 Nuclei 扫描。每页条数沿用当前偏好；要明确限制最多 3 条，用下方命令。向导内输入查询不经过 PowerShell 的引号解析。
+**第 5 步，检查首次查询设置。** 在 **8 → 7 → 1** 核对页数和条数，在 **8 → 7 → 3** 关闭主动连接。仅在授权范围内操作。选择固定字段，若询问存活检测和扫描，两项分别选 **N**。详见[首次操作说明](../README.md#first-query)。
 
 ```powershell
 .\.venv\Scripts\fofamap.exe
@@ -86,7 +86,7 @@ py -3 -m venv .venv
 希望直接复制一条命令的用户，可使用下面 **Windows PowerShell 5.1 / PowerShell 7 通用**的写法。`--%` 是 Windows PowerShell 的停止解析标记；后面的 `\"` 用来把真正的双引号传给程序。**整行复制，不要换行，也不要在后面接 PowerShell 管道或变量。** 详见 [Microsoft 参数解析说明](https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.core/about/about_parsing)。
 
 ```powershell
-.\.venv\Scripts\fofamap.exe --% -q domain=\"baidu.com\" -f host,ip,port,title --size 3 --pages 1 --max-records 3 --no-check-alive --no-full --no-save
+.\.venv\Scripts\fofamap.exe --% -q domain=\"example.com\" -f host,ip,port,title --size 3 --pages 1 --max-records 3 --no-check-alive --no-full --no-save
 ```
 
 这条命令只查 FOFA 索引，最多返回 3 条，不执行存活检测或扫描。看到结果表或明确的上游错误即可判断执行情况；没有命中不等于安装失败。

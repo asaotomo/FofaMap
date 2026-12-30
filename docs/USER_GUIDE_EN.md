@@ -1,8 +1,8 @@
 # FofaMap 2.0.3 · User guide
 
-[Product overview](../README_EN.md) · **English** · [简体中文](USER_GUIDE.md)
+[Product overview](../README_EN.md) · **English** · [Simplified Chinese](USER_GUIDE.md)
 
-Use the installer and wizard for a first session. For a specific task, jump to the relevant section below. The screenshots show actual 2.0.3 output and reports using the Chinese interface; switch the app to English in Settings. Live index data changes over time.
+[Download the offline demo](https://raw.githubusercontent.com/asaotomo/FofaMap/0a3c8fdfb7956d37b40c0f59b4a9a88e695870a3/docs/assets/readme/2.0.3/report-samples.zip) and open `security-review.en.html` before you install anything. The report uses fictional data. The terminal captures show the English interface running on macOS. Switch languages via **8 → 5**.
 
 | Get started | Reports and integrations | Administration |
 | --- | --- | --- |
@@ -24,7 +24,7 @@ Use the installer and wizard for a first session. For a specific task, jump to t
 
 Quick start keeps the installation in this folder and leaves your PATH unchanged. Use the manager in the last column to register the `fofamap` command, repair an installation or uninstall it. If the download stops, reopen the launcher. Logs are in `results/install/`.
 
-**Installation manager.** The installation menu and command registration instructions below apply to the optional manager. Select 简体中文 or English, or press Enter for the saved or system default. Quick start chooses the language automatically. You can change it in Settings. When using a local installation, replace `fofamap` below with `.\start.bat` (Windows PowerShell) or `bash start.sh` (macOS and Linux) from the extracted folder.
+**Installation manager.** The installation menu and command registration instructions below apply to the optional manager. Select Chinese or English, or press Enter for the saved or system default. Quick start chooses the language automatically. You can change it in Settings. When using a local installation, replace `fofamap` below with `.\start.bat` (Windows PowerShell) or `bash start.sh` (macOS and Linux) from the extracted folder.
 
 
 The installer needs an internet connection to set up Python, install dependencies and register the command. An interactive installation then opens account setup. After an unattended installation, open a new terminal and run `fofamap --setup`.
@@ -51,7 +51,9 @@ See [manual macOS / Linux installation](INSTALL_MANUAL_EN.md) for custom setups.
 
 For Windows issues, see the [Windows walkthrough and troubleshooting](INSTALL_WINDOWS_EN.md). For macOS/Linux, see [manual installation](INSTALL_MANUAL_EN.md). Rerun the installer for repair or uninstall; see [maintenance](#upgrade).
 
-![2.0.3 version and local installation checks, Chinese output](https://cdn.jsdelivr.net/gh/asaotomo/FofaMap@v2.0.3/docs/assets/readme/2.0.3/zh/quick-start.png)
+After the first launch, run `.venv/bin/python scripts/check_installation.py` on macOS/Linux or `.\.venv\Scripts\python.exe .\scripts\check_installation.py` in Windows PowerShell from the extracted folder.
+
+![Local CLI and MCP checks on macOS, showing 37 tools and Installation check PASS](https://raw.githubusercontent.com/asaotomo/FofaMap/0a3c8fdfb7956d37b40c0f59b4a9a88e695870a3/docs/assets/readme/2.0.3/check.png)
 
 <a id="configure"></a>
 
@@ -68,7 +70,7 @@ fofamap --setup
 ```
 
 
-A FOFA key grants access to your account. A model provider may require a separate key. Keep both out of logs, screenshots and issues. Once your FOFA key is configured, the menu opens without an account check. Viewing account status or running a query contacts FOFA.
+If the keychain is unavailable, the wizard may offer plain-text storage in YAML. Choose **N** to decline and supply `FOFA_API_KEY` through your secure environment. A FOFA key grants access to your account. A model provider may require a separate key. Keep both out of logs, screenshots and issues. Once your FOFA key is configured, the menu opens without an account check. Viewing account status or running a query contacts FOFA.
 
 <a id="first-query"></a>
 
@@ -98,27 +100,26 @@ fofamap
 
 1. Use the arrow keys to choose **Asset search**, then press Enter.
 2. Enter a FOFA expression for your authorized scope without outer shell quotes. For example, `domain="example.com"`; replace it with your own authorized scope.
-3. Choose **Use configured fixed fields** (or Smart selection) under **Fields for this query**. Answer **N** to **Adjust this run's page limit, historical data and export options?** to use the configured default. To run only one page, answer **Y** and set **Maximum pages for this run** to `1`. Answer **N** to Nuclei scanning.
+3. Choose **Use configured fixed fields** (or Smart selection) under **Fields for this query**. Answer **N** to **Adjust this run's page limit, historical data and export options?** to use the configured default. To run only one page, answer **Y** and set **Maximum pages for this run** to `1`. Decline direct connections if prompted, then answer **N** to Nuclei scanning.
 4. Wait for the results table. Page size follows your configuration; use the command below if you want an explicit three-record cap.
 
-Use arrows to select, Enter to confirm and Esc / Ctrl+C to go back. The images show an earlier session and its completed results.
+Use the arrow keys to select an item, **Enter** to confirm and **Esc** to go back. In **Settings → Preferences**, check the saved page limit and connection policy before your first run. The screenshot shows the defaults on a fresh installation.
+
+![English preferences on macOS, showing direct connections off](https://raw.githubusercontent.com/asaotomo/FofaMap/0a3c8fdfb7956d37b40c0f59b4a9a88e695870a3/docs/assets/readme/2.0.3/en/preferences.png)
 
 ### Or copy a command: three records, no scan
 
 The following query has an explicit collection limit. Replace the sample domain with one you are authorized to review. It requires no model, limits retrieval to one page of three rows and disables liveness and automatic saving.
 
 ```bash
-fofamap -q 'domain="baidu.com"' -f host,ip,port,protocol,title \
+fofamap -q 'domain="example.com"' -f host,ip,port,protocol,title \
   --size 3 --pages 1 --max-records 3 \
   --no-check-alive --no-full --no-save
 ```
 
-![Actual query output with account details redacted, Chinese interface](https://cdn.jsdelivr.net/gh/asaotomo/FofaMap@v2.0.3/docs/assets/readme/2.0.3/zh/query.png)
+Compare the total matches reported by FOFA with the rows you actually received. This example requests at most three rows. Two services can share an IP while using different hostnames or protocols.
 
-
-A table of hosts, IPs, ports, protocols, and titles confirms the real query succeeded. The capture distinguishes the upstream matching population from the three-row collection cap; **matched population is not collected inventory**. HTTP/HTTPS and apex/www may be distinct endpoints even when they share an IP.
-
-Read the command left to right: `-q` decides what to find; `-f` chooses returned fields; `--size 3` sets page size; `--pages 1` limits pages; `--max-records 3` caps total rows. `--no-save` prevents file output, not FOFA quota consumption.
+Read the command left to right: `-q` decides what to find; `-f` chooses returned fields; `--size 3` sets page size; `--pages 1` limits pages; `--max-records 3` caps total rows. `--no-save` disables automatic result saving for this query. FOFA quota still applies.
 
 Windows beginners can use the wizard above to avoid CMD/PowerShell quoting differences. The command’s quoting is for macOS/Linux; see the [Windows guide](INSTALL_WINDOWS_EN.md) if you need shell-specific syntax.
 
@@ -579,7 +580,7 @@ fofamap
 
 ### Reports and output files
 
-![2.0.3 distribution statistics HTML report, Chinese interface](https://cdn.jsdelivr.net/gh/asaotomo/FofaMap@v2.0.3/docs/assets/readme/2.0.3/zh/report.png)
+![English sample asset report open in Chromium, showing 26 rows and confidence levels](https://raw.githubusercontent.com/asaotomo/FofaMap/0a3c8fdfb7956d37b40c0f59b4a9a88e695870a3/docs/assets/readme/2.0.3/en/overview.png)
 
 Open the HTML file locally in a browser. The report contains its own data and works without a server. Try the [English sample](../examples/reports/security-review.en.html) or [Chinese sample](../examples/reports/security-review.html) with synthetic records. Save both in the same folder for the language switch.
 
@@ -718,7 +719,7 @@ fofamap integrate --agent cursor --scope project --project-root results/readme-d
 
 ### Perform a real handshake and release check
 
-No FOFA or model calls. Success includes `ok=true`, version 2.0.3, 37 tools, the negotiated protocol, Python/server paths, and code fingerprint. Expected values must come from the intended release, not from an old executable describing itself.
+For the detailed check below, activate the project virtual environment first or replace `fofamap-mcp` with `.venv/bin/fofamap-mcp` (macOS/Linux) or `.\.venv\Scripts\fofamap-mcp.exe` (Windows PowerShell). No FOFA or model calls. Success includes `ok=true`, version 2.0.3, 37 tools, the negotiated protocol, Python/server paths, and code fingerprint. Expected values must come from the intended release, not from an old executable describing itself.
 
 ```bash
 fofamap-mcp --check --expect-version 2.0.3 --expect-build-date 2026-12-29 --expect-source .
@@ -1314,12 +1315,12 @@ See the [release contents guide](RELEASE_CONTENTS.md) for directory purposes.
 
 ## About the examples
 
-This guide provides reusable recipes. The 2.0.3 images show actual program output and a distribution report with user information redacted. Outputs can differ by platform, membership, model and index updates. The offline sample reports use synthetic records for exploration without an account.
+The terminal captures show the running CLI and local server checks on macOS. The browser screenshots use the English HTML sample in the release archive. All organizations and records in that sample are fictional.
 
-- Domain-query recipes use the public Baidu and Bing domains, `baidu.com` and `bing.com`. Live index data changes; screenshot counts are not promises.
+- Domain-query recipes use the public Baidu and Bing domains, `baidu.com` and `bing.com`. Use only an authorized scope for online work. Index counts can change between runs.
 - The bundled scan example script accepts only a temporary local HTTP fixture. Public-scope operations require separate authorization and a reviewed plan.
-- Account names, email addresses, balances, and credentials are redacted. `[hidden]` or asterisks are privacy markers, not usable credentials.
-- Both guides share the new Chinese-interface captures. Switch the app to English in Settings; product names, source titles and model output retain their original language.
+- Keep account details and credentials out of screenshots, logs and support requests.
+- Switch the interface under **Settings → Interface language**. Original field values, source titles and model text keep their source language.
 - Windows, macOS and Linux are supported. Terminal images retain the actual output of the platform captured.
 
 

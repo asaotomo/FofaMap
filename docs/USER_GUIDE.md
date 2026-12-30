@@ -2,7 +2,7 @@
 
 [返回产品首页](../README.md) · **简体中文** · [English](USER_GUIDE_EN.md)
 
-首次使用建议从安装和账号配置开始。查找具体操作时，可直接跳转到下表中的章节。配图展示 2.0.3 的实际程序输出与报告；在线索引数据会随时间变化。
+可以先[下载离线示例包](https://raw.githubusercontent.com/asaotomo/FofaMap/0a3c8fdfb7956d37b40c0f59b4a9a88e695870a3/docs/assets/readme/2.0.3/report-samples.zip)，解压后打开 `security-review.html`。报告中的机构与记录均为虚构。终端配图来自 macOS 实际运行画面，按 **8 → 5** 可切换语言。
 
 | 入门与操作 | 报告与集成 | 管理与维护 |
 | --- | --- | --- |
@@ -49,7 +49,9 @@ bash start.sh --version
 
 <a id="windows-install"></a>
 
-![2.0.3 版本与本地安装自检输出](https://cdn.jsdelivr.net/gh/asaotomo/FofaMap@v2.0.3/docs/assets/readme/2.0.3/zh/quick-start.png)
+首次启动后，在解压目录运行安装自检。macOS / Linux 使用 `.venv/bin/python scripts/check_installation.py`，Windows PowerShell 使用 `.\.venv\Scripts\python.exe .\scripts\check_installation.py`。
+
+![macOS 终端自检通过，程序以英文输出版本及 MCP 工具数](https://raw.githubusercontent.com/asaotomo/FofaMap/0a3c8fdfb7956d37b40c0f59b4a9a88e695870a3/docs/assets/readme/2.0.3/check.png)
 
 Windows 遇到问题，按 [Windows 详细步骤与排错](INSTALL_WINDOWS.md)操作；macOS/Linux 可看 [手动安装说明](INSTALL_MANUAL.md)。再次运行安装器会提供修复和卸载，详见 [维护说明](#upgrade)。
 
@@ -68,7 +70,7 @@ fofamap --setup
 ```
 
 
-FOFA API Key 用于访问账号，模型服务可能另需密钥。请勿将密钥贴入聊天、截图或问题反馈。已有账号配置时，打开菜单无需等待联网验证。查看账号状态或查询时会连接 FOFA。
+钥匙串不可用时，向导可能询问是否明文保存到 YAML。不接受时明确选 **N**，通过安全的环境配置提供 `FOFA_API_KEY`。FOFA API Key 用于访问账号，模型服务可能另需密钥。请勿将密钥贴入聊天、截图或问题反馈。已有账号配置时，打开菜单无需等待联网验证。查看账号状态或查询时会连接 FOFA。
 
 <a id="first-query"></a>
 
@@ -98,27 +100,26 @@ fofamap
 
 1. 用方向键选择 **资产搜索**，回车确认。
 2. 输入授权范围内的 FOFA 表达式，无需外层引号。例如 `domain="example.com"`；替换为自己的授权范围。
-3. **本次返回字段**选 **使用默认固定字段**（也可选智能选择）。随后的 **是否调整本次页数、历史数据和导出选项**先选 **N**，沿用初始化时的默认页数；只取 1 页时选 **Y**，把**本次最多查询页数**填 `1`。询问 Nuclei 扫描时选 **N**。
+3. **本次返回字段**选 **使用默认固定字段**（也可选智能选择）。随后的 **是否调整本次页数、历史数据和导出选项**先选 **N**，沿用初始化时的默认页数；只取 1 页时选 **Y**，把**本次最多查询页数**填 `1`。若询问存活检测，先选 **N**，再对 Nuclei 扫描选 **N**。
 4. 等待结果表。页数控制取几页，每页条数跟随当前配置；想把第一次请求明确限制为最多 3 条，用下面的命令。
 
-方向键选择，回车确认；Esc / Ctrl+C 返回上一级。本节后方配图展示程序实际查询输出。
+方向键选择，回车确认，Esc 返回。首次操作前，请在「设置与维护 → 使用偏好」核对已保存的页数和主动连接开关。图中为全新安装时的默认值。
+
+![macOS 中文使用偏好，主动连接目标已关闭](https://raw.githubusercontent.com/asaotomo/FofaMap/0a3c8fdfb7956d37b40c0f59b4a9a88e695870a3/docs/assets/readme/2.0.3/zh/preferences.png)
 
 ### 也可以复制命令：只取 3 条，不扫描
 
 下面是一个限定数量的查询示例。运行前请将示例域名换成自己有权复核的域名。命令无需模型，限制 1 页、每页 3 条、最多 3 条，关闭存活检测和自动保存。
 
 ```bash
-fofamap -q 'domain="baidu.com"' -f host,ip,port,protocol,title \
+fofamap -q 'domain="example.com"' -f host,ip,port,protocol,title \
   --size 3 --pages 1 --max-records 3 \
   --no-check-alive --no-full --no-save
 ```
 
+对照 FOFA 返回的匹配总量和本次实际取回的行数。上面的命令最多取回 3 行。不同主机名或协议可能共用同一 IP，合并前须核对服务。
 
-![实际查询运行输出，账号信息已脱敏](https://cdn.jsdelivr.net/gh/asaotomo/FofaMap@v2.0.3/docs/assets/readme/2.0.3/zh/query.png)
-
-看到主机、IP、端口、协议和标题表，表示真实查询已成功。截图展示 FOFA 匹配总量与本次实际取回的最多 3 条记录；**总量不等于已收集数量**。HTTP 和 HTTPS、主域名和 www 可能是不同端点，不应只因同 IP 就合并。
-
-逐项读懂命令：`-q` 后是“找什么”；`-f` 后是“返回哪些字段”；`--size 3` 是每页条数；`--pages 1` 是本次页数上限；`--max-records 3` 是本次总上限；`--no-save` 仅不落盘，不代表不消耗 FOFA 额度。
+逐项读懂命令：`-q` 后是“找什么”；`-f` 后是“返回哪些字段”；`--size 3` 是每页条数；`--pages 1` 是本次页数上限；`--max-records 3` 是本次总上限；`--no-save` 关闭这次查询的自动明细保存。FOFA 仍可能扣除额度。
 
 Windows 新手优先使用上面的向导，避免 CMD / PowerShell 对引号的不同处理。以上命令的引号写法适用于 macOS/Linux；Windows 引号排错见 [安装指南](INSTALL_WINDOWS.md)。
 
@@ -585,7 +586,7 @@ fofamap
 
 ### 报告与输出文件
 
-![2.0.3 真实分布统计 HTML 报告](https://cdn.jsdelivr.net/gh/asaotomo/FofaMap@v2.0.3/docs/assets/readme/2.0.3/zh/report.png)
+![在浏览器中打开中文示例资产报告，查看样本和置信度分级](https://raw.githubusercontent.com/asaotomo/FofaMap/0a3c8fdfb7956d37b40c0f59b4a9a88e695870a3/docs/assets/readme/2.0.3/zh/overview.png)
 
 下载 HTML 文件后，用浏览器在本地打开即可，无需启动服务。[中文示例](../examples/reports/security-review.html)和[英文示例](../examples/reports/security-review.en.html)使用同一份虚构台账，把两个文件保存在同一目录即可切换语言。
 
@@ -724,7 +725,7 @@ fofamap integrate --agent cursor --scope project --project-root results/readme-d
 
 ### 真正握手检查版本、工具和源码
 
-不调用 FOFA 或模型。成功输出应有 `ok=true`、版本 2.0.3、37 个工具、实际协商协议、Python 路径、服务入口和指纹。期望值必须来自本次发行，不能从旧命令自身输出反推。
+执行下方详细检查前，先激活项目虚拟环境，或将 `fofamap-mcp` 换成 macOS / Linux 的 `.venv/bin/fofamap-mcp` 或 Windows PowerShell 的 `.\.venv\Scripts\fofamap-mcp.exe`。不调用 FOFA 或模型。成功输出应有 `ok=true`、版本 2.0.3、37 个工具、实际协商协议、Python 路径、服务入口和指纹。期望值必须来自本次发行，不能从旧命令自身输出反推。
 
 ```bash
 fofamap-mcp --check --expect-version 2.0.3 --expect-build-date 2026-12-29 --expect-source .
@@ -1320,12 +1321,12 @@ REST 搜索请求体的基本字段为 `query`、`fields`、`size`、`page`，�
 
 ## 示例说明
 
-本文提供可复用的操作步骤。2.0.3 配图展示真实程序运行输出与分布统计报告，用户信息已脱敏；配图不代表所有平台、会员或模型都会返回相同结果。离线示例报告使用虚构台账，便于无需账号先体验。
+终端截图展示 macOS 上的实际程序与本地服务自检。浏览器截图来自发行包自带的中文 HTML 示例，使用虚构机构和记录。
 
-- 域名查询示例使用百度与 Bing 的公开域名 `baidu.com`、`bing.com`；在线数据会随时间变化，截图数量不是保证值。
+- 域名查询示例使用百度与 Bing 的公开域名 `baidu.com`、`bing.com`；在线操作仅限授权范围。索引数据会随时间变化。
 - 附带扫描示例脚本只允许本机临时 HTTP 靶标；公共范围的操作需要另行授权并核对方案。
 - 账号、邮箱、余额和凭据已脱敏；原始密钥、审批令牌不出现在示例中。`[hidden]` 或星号是脱敏标记，不是可用账号。
-- 双语文档共用中文界面的真实运行截图；程序可在设置中切换英文。原始产品名、FOFA 标题和模型输出保留来源语言。
+- 在「设置与维护 → 界面语言」切换语言。原始字段、来源标题和模型输出保留原语言。
 - 支持 Windows、macOS 和 Linux；本页终端配图保留实际采集平台的输出。
 
 

@@ -10,7 +10,7 @@ Use the [one-click installer](../README_EN.md#install) for the recommended setup
 
 ### macOS / Linux: four installation steps
 
-Run one line at a time. The capture is from an actual fresh isolated source installation.
+Run one command at a time in the extracted folder with a compatible 64-bit Python 3.10–3.13.
 
 ```bash
 python3 -m venv .venv
@@ -19,10 +19,8 @@ python -m pip install -e .
 fofamap --version
 ```
 
-<details>
-<summary>Actual task output: macOS / Linux: four installation steps</summary>
+After installation, run `.venv/bin/python scripts/check_installation.py` to verify the version and local MCP service without using account quota.
 
-
-</details>
+![Local installation check on macOS](https://raw.githubusercontent.com/asaotomo/FofaMap/0a3c8fdfb7956d37b40c0f59b4a9a88e695870a3/docs/assets/readme/2.0.3/check.png)
 
 The final line should say `FofaMap, version 2.0.3`. Activate `.venv` again in each new terminal, or call `.venv/bin/fofamap` directly. If the version differs, check the source directory and the active Python environment.

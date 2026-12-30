@@ -1,272 +1,234 @@
-<h1 align="center">FofaMap 2.0.3<br>AI Asset Discovery &amp; Security Analysis</h1>
-
+<h1 align="center">FofaMap 2.0.3</h1>
+<p align="center"><strong>Review your FOFA inventory with optional AI assistance and trace findings back to the source rows.</strong></p>
 <p align="center">
-  <a href="https://github.com/asaotomo/FofaMap/releases/latest"><img src="https://cdn.jsdelivr.net/gh/asaotomo/FofaMap@v2.0.3/docs/assets/readme/brand/badge-version.svg" alt="Version 2.0.3"></a>
-  <img src="https://cdn.jsdelivr.net/gh/asaotomo/FofaMap@v2.0.3/docs/assets/readme/brand/badge-platforms.svg" alt="Windows, macOS and Linux">
-  <a href="docs/USER_GUIDE_EN.md#mcp-tools"><img src="https://cdn.jsdelivr.net/gh/asaotomo/FofaMap@v2.0.3/docs/assets/readme/brand/badge-mcp.svg" alt="37 MCP tools"></a>
-  <a href="LICENSE"><img src="https://cdn.jsdelivr.net/gh/asaotomo/FofaMap@v2.0.3/docs/assets/readme/brand/badge-license.svg" alt="Apache License 2.0"></a>
+  <a href="https://github.com/asaotomo/FofaMap/releases/tag/v2.0.3"><img src="docs/assets/readme/brand/badge-version.svg" alt="Version 2.0.3"></a>
+  <img src="docs/assets/readme/brand/badge-platforms.svg" alt="Windows, macOS and Linux">
+  <a href="#mcp"><img src="docs/assets/readme/brand/badge-mcp.svg" alt="37 MCP tools"></a>
+  <a href="LICENSE"><img src="docs/assets/readme/brand/badge-license.svg" alt="Apache 2.0"></a>
+</p>
+<p align="center">
+  <a href="README.md">Simplified Chinese</a> · <strong>English</strong>
+</p>
+<p align="center">
+  <a href="https://github.com/asaotomo/FofaMap/releases/download/v2.0.3/FofaMap-2.0.3-source.zip"><strong>Download 2.0.3</strong></a> ·
+  <a href="https://raw.githubusercontent.com/asaotomo/FofaMap/0a3c8fdfb7956d37b40c0f59b4a9a88e695870a3/docs/assets/readme/2.0.3/report-samples.zip"><strong>Offline demo ZIP</strong></a> ·
+  <a href="#install">Quick start</a> ·
+  <a href="#agent-install">Connect an assistant</a> ·
+  <a href="docs/USER_GUIDE_EN.md">User guide</a> ·
+  <a href="https://github.com/asaotomo/FofaMap/releases/tag/v2.0.3">Release notes</a>
 </p>
 
-<p align="center">
-  <a href="#install"><strong>Quick start</strong></a> &nbsp;·&nbsp;
-  <a href="#organization-map">Organization &amp; asset map</a> &nbsp;·&nbsp;
-  <a href="#agent-install">Install with your Agent</a> &nbsp;·&nbsp;
-  <a href="#reports">Reports and screenshots</a> &nbsp;·&nbsp;
-  <a href="docs/USER_GUIDE_EN.md">Full guide</a> &nbsp;·&nbsp;
-  <a href="docs/releases/v2.0.3.md">2.0.3 release notes</a>
-</p>
+FofaMap helps security teams reconcile records from the FOFA search index with their own asset inventory. Use the terminal wizard or CLI for a known query. For a multi-step review, an optional AI assistant can plan the work and show which steps ran. Anyone on your team can open the resulting HTML report in a browser.
 
-<p align="center">
-  <strong>Turn a request or a query into authorized asset discovery, organized evidence and a report your team can review.</strong>
-</p>
+![English report overview showing 100 matches, 26 sample records, 12 high-confidence rows and 6 needing review](https://raw.githubusercontent.com/asaotomo/FofaMap/0a3c8fdfb7956d37b40c0f59b4a9a88e695870a3/docs/assets/readme/2.0.3/en/overview.png)
 
-<p align="center">
-  <a href="README.md">简体中文</a> &nbsp;·&nbsp; <strong>English</strong>
-</p>
+**If a query matches 100 records, how many can you review?** This sample contains 26. The other 74 never entered the sample. All report screenshots below come from this same fictional inventory. The terminal screenshots show FofaMap 2.0.3 running on macOS.
 
-<p align="center">
-  <img src="https://cdn.jsdelivr.net/gh/asaotomo/FofaMap@v2.0.3/docs/assets/readme/2.0.3/brand/poster.png" width="100%" alt="FofaMap 2.0.3 · From asset discovery to reviewable reports">
-</p>
-
-FofaMap brings FOFA search, host profiles, statistics, AI task planning and asset reporting into one workflow. Start with the terminal wizard, then use MCP from your existing AI assistant or connect CLI, REST API and schedules to your systems.
-
-| Your goal | How FofaMap helps |
-| --- | --- |
-| Find assets within scope | Explicit queries, batch search and favicon hashes, with page and record limits |
-| See organization and asset relationships | Explore entity, domain and host groups, inspect their grouping basis and return to source rows |
-| Understand assets and changes | Host profiles, distribution statistics, scheduled tasks and historical snapshots |
-| Start with natural language | AI tool and field selection, with scope, budgets, public sources and execution records |
-| Deliver reviewable results | Markdown / HTML reports, relationship maps and XLSX / CSV / JSONL records |
-| Work in your own Agent | 37 MCP tools, a companion Skill, host installers and connection checks |
-
-**Preview before installing:** download the [English sample report](examples/reports/security-review.en.html) and [Chinese edition](examples/reports/security-review.html) into the same folder, then open either in a browser. These synthetic examples support offline filtering, maps and language switching.
-
+<a id="whats-new"></a>
 <a id="organization-map"></a>
 
-## A core 2.0.3 update · Organization & asset map
+## Try the new map without an account
 
-**Start with the organization overview, then follow the graph to individual records.** For inventories spanning several entities, review organization and domain groups first, then inspect hosts and services. This helps reconcile inventories, review the grouping basis and explain findings to your team.
+[Download the sample reports (about 132 KB)](https://raw.githubusercontent.com/asaotomo/FofaMap/0a3c8fdfb7956d37b40c0f59b4a9a88e695870a3/docs/assets/readme/2.0.3/report-samples.zip), extract the ZIP and open `security-review.en.html` in a browser. If you already have the full release, the file is in `examples/reports/`. Each report works offline on its own. Keep both files together to switch languages.
 
-- **Organization overview** puts the report's entities, domains and asset rows on one canvas, with explicit labels for linked records, review needed, no match and insufficient evidence.
-- **Asset graph** offers domain, host and row views. Expand a branch, inspect its node details and use **View table** to return to the matching records.
-- **Readable at scale**: full screen, search, continuous zoom and pan. Unassigned records stay separate, and each row is counted once. The HTML works offline; reports generated through MCP / Skill use the same graph.
+1. **Reconcile the totals.** Open **Relationships → Full screen**. Of 26 rows, 24 are linked. Select **Needs review · 2**. Two organizations list `berth.test`, while none lists `unlisted.test`. The shared row counts once.
+2. **Check the evidence.** Switch to **Asset graph** and expand `quaynest.test`. The side panel shows why six records were grouped under Quaynest. Their organization names match. You can also inspect each host, port and protocol.
+3. **Verify the rows.** Select **View table · 6 rows**. You should see the original rows 7 through 12. Filter for `site-09` to narrow the table to one row. **Clear filters** restores all 26.
 
-![Organization overview in the running application, with fictional demo data](https://cdn.jsdelivr.net/gh/asaotomo/FofaMap@8bb77886a386788b7c565e8a0a3935c12d2ebe4a/docs/assets/readme/2.0.3/zh/organization-map.png)
+![English asset graph with the quaynest.test branch expanded, six hosts and a link to the source table](https://raw.githubusercontent.com/asaotomo/FofaMap/0a3c8fdfb7956d37b40c0f59b4a9a88e695870a3/docs/assets/readme/2.0.3/en/branch.png)
 
-*Organization overview: review entity and domain groups, then locate a node for inspection.*
+<details>
+<summary>See the full organization map and the six source rows</summary>
 
-![Asset graph and node details in the running application, with fictional demo data](https://cdn.jsdelivr.net/gh/asaotomo/FofaMap@8bb77886a386788b7c565e8a0a3935c12d2ebe4a/docs/assets/readme/2.0.3/zh/organization-detail.png)
+![All assets view showing six entities, 24 linked rows and two rows needing review](https://raw.githubusercontent.com/asaotomo/FofaMap/0a3c8fdfb7956d37b40c0f59b4a9a88e695870a3/docs/assets/readme/2.0.3/en/map.png)
 
-*Expand branches to inspect hosts, services and matching rows. These screenshots show the actual Chinese application interface. All organizations, domains, IP addresses and relationships shown here are fictional; no real user assets are included.*
+![Filtered source table showing the original row numbers 7 through 12](https://raw.githubusercontent.com/asaotomo/FofaMap/0a3c8fdfb7956d37b40c0f59b4a9a88e695870a3/docs/assets/readme/2.0.3/en/rows.png)
 
-Download the [offline sample report](examples/reports/security-review.en.html#relationships), open it locally in a browser and select **Relationships** to try the overview, asset views and node details. No FOFA account or model is required.
+</details>
 
-**Reading the graph:** links and exact organization / domain matches explain groups within this report. They do not establish corporate control, asset ownership or vulnerabilities. Colors retain text labels; shared evidence, conflicts and missing information still need human review.
+**Why does the overview say six need review when the map shows two?** The overview counts four unverified rows and two candidates by confidence level. The map counts rows that cannot be assigned to a single organization. Read the confidence labels alongside the grouping evidence. Confirm ownership with internal records and the responsible team. A link in the map cannot establish a vulnerability.
+
+<a id="choose"></a>
+
+## What changed since 2.0.2?
+
+| Task | What you can do in 2.0.3 |
+| --- | --- |
+| [Review several organizations](#organization-map) | Search the full map, switch between domains, hosts and rows, and keep conflicting or unmatched records visible. |
+| [Audit an AI task](#agent) | Compare planned and completed steps, pages used and rows before deduplication. Check citations and gaps against the original request. |
+| [Share host profiles and statistics](#reports) | Generate Markdown, HTML and Excel together with saving and reporting enabled, even without a model. |
+| [Check inventory quality](#quality) | Get counts and example row numbers for duplicate IDs, conflicting owners, stale evidence and missing fields. |
+| [Review an export](docs/USER_GUIDE_EN.md#pagination) | Check why an MCP export stopped and how many rows may remain. Eligible paginated exports can resume in segments under the original shared budget. |
+| [Work in an AI client](#mcp) | The MCP server now exposes 37 tools, up from 31. Preview configuration changes, verify the server version and check installed Skill files. |
 
 <a id="install"></a>
 <a id="windows-install"></a>
 
-## Start in three steps
+## Quick start
 
-**1. Download and launch.** Get `FofaMap-2.0.3-source.zip` from [Releases](https://github.com/asaotomo/FofaMap/releases/latest) and extract the entire archive into a writable local folder. Stay online on the first launch while the launcher prepares an isolated environment and opens the wizard.
+**Download [FofaMap-2.0.3-source.zip](https://github.com/asaotomo/FofaMap/releases/download/v2.0.3/FofaMap-2.0.3-source.zip)** and extract the entire archive to a writable local folder. Stay online for the first launch while the launcher sets up an isolated Python environment. Use the same launcher next time. Skip installation if you only want to explore the sample.
 
-| Platform | First and subsequent launches | Optional: command registration, repair and removal |
-| --- | --- | --- |
-| Windows 10/11 x64 or Windows 11 ARM | Double-click **`start.bat`** | `install.bat` |
-| macOS | Double-click **`start.command`** | `install.command` |
-| Linux | Run **`bash start.sh`** | `bash install.sh` |
+| Platform | Open the wizard | Check the version from the extracted folder | Optional manager |
+| --- | --- | --- | --- |
+| [Windows 10/11 x64 or Windows 11 ARM](docs/INSTALL_WINDOWS_EN.md) | Double-click `start.bat` | Run `.\start.bat --version` in PowerShell | `install.bat` |
+| [macOS](docs/INSTALL_MANUAL_EN.md) | Double-click `start.command` | `bash start.sh --version` | `install.command` |
+| [Linux](docs/INSTALL_MANUAL_EN.md) | `bash start.sh` | `bash start.sh --version` | `bash install.sh` |
 
-Quick start installs within this folder. Run the manager in the last column to use `fofamap` from any directory. Keep the installation folder; rerun the manager to repair the entry point after moving it.
-
-<a id="configure"></a>
-
-**2. Configure FOFA.** Enter your FOFA API Key in your own terminal; email is optional. Standard queries need no model key. Configure a model later if needed, or press **Esc** to explore the interface first. Keep keys out of chat and screenshots.
-
-<a id="first-query"></a>
-
-**3. Run your first query.** Select **2 · Asset search**, enter a FOFA expression for your authorized scope, choose fixed fields and a small page limit, and answer **N** to scanning. Move with **↑ ↓** or numbers, confirm with **Enter**, and return with **Esc / 0**.
-
-![FofaMap 2.0.3 version and installation checks, captured from actual Chinese output](https://cdn.jsdelivr.net/gh/asaotomo/FofaMap@v2.0.3/docs/assets/readme/2.0.3/zh/quick-start.png)
-
-The new release screenshots show actual runs using the Chinese interface. You can switch the application to English in Settings.
-
-[Windows troubleshooting](docs/INSTALL_WINDOWS_EN.md) · [macOS / Linux installation](docs/INSTALL_MANUAL_EN.md) · [First query tutorial](docs/USER_GUIDE_EN.md#first-query)
-
-<a id="choose"></a>
-<a id="configuration"></a>
-<a id="smart-fields"></a>
-
-## From a query to an AI task
-
-### Start with an explicit scope
-
-The command below uses macOS / Linux shell quoting. Replace `example.com` with your authorized domain; Windows beginners can use the wizard. Without a registered command, replace `fofamap` with `bash start.sh` or `.\start.bat` in PowerShell.
-
-```bash
-fofamap -q 'domain="example.com"' -f host,ip,port,protocol,title \
-  --size 3 --pages 1 --max-records 3 \
-  --no-check-alive --no-full --no-save
-```
-
-This requests at most one page and three records from the FOFA index, without a model, liveness checks or saved files. **Total matches differ from records retrieved in this run.** FOFA determines account permissions and remaining quota.
-
-![Actual FofaMap 2.0.3 query output with account details redacted](https://cdn.jsdelivr.net/gh/asaotomo/FofaMap@v2.0.3/docs/assets/readme/2.0.3/zh/query.png)
-
-Screenshots show real output; index results and counts change over time. Example domains illustrate syntax and do not grant authorization.
-
-<a id="whats-new"></a>
-<a id="agent"></a>
-<a id="deep-search"></a>
-
-### Let AI plan a multi-step task
-
-Describe your goal in **1 · AI assistant**, or use the CLI. Check the provider and model at **8 → 4 · Model setup** first, then replace the example scope with your own:
-
-```bash
-fofamap -ai 'Query only domain="example.com", at most 3 website records. Do not expand scope or scan. Write an English briefing.' \
-  --size 3 --pages 1 --max-records 3 --no-check-alive \
-  --no-deepseek-search --report-lang en --report-file results/brief.md
-```
-
-AI selects search, host profiles, statistics, favicon or batch tools from the full request. Local code validates syntax, capabilities, scope and hard limits. A place name inside an organization name does not automatically become a geographic filter. Public research is a separate option, with sources and inferences retained. Review the execution steps and compare the final report with your original request.
-
-| Workflow | Services needed | Good fit |
-| --- | --- | --- |
-| Manual `-q` with fixed fields | FOFA | You have a precise expression and want to control each request |
-| Built-in `-ai` / AI field selection | FOFA + your configured model provider | You want to start with a natural-language task |
-| Host Agent + MCP / Skill | FOFA + the host's model | You want queries, analysis and reports in your existing assistant |
-
-Your model provider may receive the request and selected results; web search may incur separate charges. Liveness checks, icon retrieval and Nuclei scanning connect directly to relevant sites and require authorization. Disabling web search does not make model or FOFA calls offline.
+Expect `FofaMap, version 2.0.3`. Quick start keeps the installation in this folder. To use `fofamap` from any directory, run the manager in the last column and open a new terminal. Keep the installation folder in place.
 
 <details>
-<summary>Next: host profiles, statistics, icons, batch queries and schedules</summary>
+<summary>Verify the installation and local MCP server without credentials</summary>
 
-- **Host profiles**: `-hq` aggregates ports, protocols and products; responses describe the current check.
-- **Statistics**: `-cq` groups results by dimensions and cannot replace an itemized inventory.
-- **Favicon and batch queries**: reuse hashes or batches of expressions; a matching hash alone cannot establish ownership.
-- **Schedules**: run tasks periodically and keep historical reports; check dates, scope and comparability before interpreting changes.
-- **Optional Nuclei**: enable only with authorization; MCP scanning uses a precise plan and approval mechanism.
+After the first launch, run the command for your platform in the extracted folder. The check starts a local MCP server and verifies the version, source and tool list without using FOFA or model quota.
 
-[Common tasks](docs/USER_GUIDE_EN.md#recipes) · [AI and source review](docs/USER_GUIDE_EN.md#agent) · [Schedules](docs/USER_GUIDE_EN.md#schedule)
+- Windows PowerShell — `.\.venv\Scripts\python.exe .\scripts\check_installation.py`
+- macOS / Linux — `.venv/bin/python scripts/check_installation.py`
+
+![Local macOS check showing version 2.0.3, 37 MCP tools and Installation check PASS](https://raw.githubusercontent.com/asaotomo/FofaMap/0a3c8fdfb7956d37b40c0f59b4a9a88e695870a3/docs/assets/readme/2.0.3/check.png)
 
 </details>
+
+<a id="configure"></a>
+<a id="configuration"></a>
+<a id="first-query"></a>
+<a id="query-language"></a>
+
+### Run your first FOFA index query
+
+1. **Set up your account.** Enter your own [FOFA](https://fofa.info/) API key in the local wizard. Email is optional. Choose **N** to skip model setup. You can press **Esc** to skip account setup and return via **8 → 2**. To switch the interface to English, use **8 → 5**.
+2. **Check the defaults.** Press **Enter** after each menu number. Under **8 → 7 → 1**, enter a page limit of **1**, **3** rows per page and **N** for historical data. These settings persist. Under **8 → 7 → 3**, disable direct connections and finish the prompts to save.
+3. **Return to the main menu and select 2 · Asset search.** Enter a FOFA expression within your authorized scope. Choose **Use configured fixed fields** and answer **N** to keep your page, history and export settings. If prompted about liveness checks and Nuclei scanning, answer **N** to each separately.
+4. **Read the result.** Compare total matches with rows retrieved. If you saved the results, follow the path shown in the terminal. Check the default folder under **8 → 7 → 2**. An ordinary asset search exports rows. Use the sample above to try the interactive map.
+
+![English main menu in a macOS terminal with Asset search selected](https://raw.githubusercontent.com/asaotomo/FofaMap/0a3c8fdfb7956d37b40c0f59b4a9a88e695870a3/docs/assets/readme/2.0.3/en/menu.png)
+
+> **Protect your keys.** The wizard tries the system keychain first. If it offers to save a key as plain text in YAML, choose **N** to decline and supply `FOFA_API_KEY` through a secure environment instead. Keep credentials out of chat, command arguments, screenshots and issues.
+
+[First session](docs/USER_GUIDE_EN.md#first-query) · [Fields and account permissions](docs/USER_GUIDE_EN.md#smart-fields) · [Pagination and quota](docs/USER_GUIDE_EN.md#pagination)
+
+<a id="agent"></a>
+<a id="deep-search"></a>
+<a id="smart-fields"></a>
+<a id="recipes"></a>
+<a id="scan"></a>
+
+## When do you need AI?
+
+| Task | Where to start | Where the data goes |
+| --- | --- | --- |
+| Use an exact FOFA expression and fixed fields | **2 Asset search** or CLI `-q` | FOFA receives the query. Account permissions and quota apply. No model is required. |
+| Review a host, summarize distributions or process several expressions | **3 Host details**, **4 Statistics** or **5 More searches** | FOFA supplies index data. Downloading a website icon also contacts its source. |
+| Plan from a description or let AI select fields | **1 AI assistant** or CLI `-ai`. Set up a model under **8 → 4**. | The model provider may receive instructions, field descriptions and sample rows. Optional public research contacts an external service and may cost extra. |
+| Work in your current AI client | [MCP and Skill](#mcp) | The client's model can do the analysis without a second model key. Your client and any remote server may receive submitted data. |
+
+**Smart selection** picks fields locally without a model. **AI selection** can ask a configured model to choose fields and page counts.
+
+**Specify scope and limits together.** For example, “Use only the authorized list I provided. Limit the whole task to one page and three records. Skip public research and direct connections. List completed steps, skipped steps and questions for the owner separately.”
+
+The model selects tools and fields from the full request. Local checks cover syntax, account capabilities, constraints and budget. A place name in an organization name stays separate from any geographic filter. Review failed and skipped steps against the original scope. When public research is enabled, check the dates and wording of cited sources and distinguish them from inferences. Disabling research still allows FOFA and model calls.
+
+For recurring reviews, record the source and observation date. A FOFA update timestamp alone cannot tell you whether a service is still reachable today.
+
+**If authorization covers only index lookups, keep liveness checks, website icon downloads and Nuclei scans off.** Each can contact a site directly. In an existing report, `200*` means a retry returned a response after certificate verification failed. The server's identity remains unverified.
 
 <a id="reports"></a>
 <a id="exports"></a>
 <a id="pagination"></a>
+<a id="evidence"></a>
 
-## Deliver results to your team
+## Three checks before sharing
 
-![FofaMap 2.0.3 distribution statistics HTML report in a browser](https://cdn.jsdelivr.net/gh/asaotomo/FofaMap@v2.0.3/docs/assets/readme/2.0.3/zh/report.png)
+| Check | What to look for |
+| --- | --- |
+| Coverage | Compare completed and planned queries, pages and rows before deduplication. Limits, permissions, failures and skipped steps can leave gaps. Record them as unknowns. |
+| Attribution | Recorded entities or usable `org` values can produce a map in an asset report. Missing comparable fields mean insufficient evidence. A failed comparison means no match. Statistics and host profiles omit the organization map. |
+| Recipient access | HTML supports offline review, sorting and printing. Archive Markdown or reconcile XLSX, CSV and JSONL records. **Filtered HTML still contains all embedded rows.** For a subset, export visible rows to CSV or distinct values from one column to TXT, then inspect the file. |
 
-<details>
-<summary>View distribution details from the same report</summary>
+`--report-lang both` produces Chinese Markdown plus English and Chinese HTML from the same run. Interface labels change language. Original field values, source titles and model text retain their wording. `--no-save` controls automatic result saving. Check the separate `--no-report` option and any explicit `--report-file` path too.
 
-![Actual distribution details, Chinese interface](https://cdn.jsdelivr.net/gh/asaotomo/FofaMap@v2.0.3/docs/assets/readme/2.0.3/zh/report-stats.png)
-
-</details>
-
-The image shows a distribution report generated from a real query. HTML reports with asset records also support offline filtering, sorting, printing and an organization–asset relationship map. Expand the map, zoom and inspect node details. Confidence includes text labels to show evidence strength; **leads and map groupings alone cannot confirm ownership or a vulnerability.**
-
-| Audience | Recommended format | Purpose |
-| --- | --- | --- |
-| Reviewers | HTML | Read offline, inspect sources, filter records and explore maps |
-| Project maintainers | Markdown | Archive conclusions, evidence gaps and follow-up actions |
-| Data analysts | XLSX, CSV, JSONL | Review records or import them into an inventory system |
-
-Use `--report-lang both` to create Chinese Markdown and Chinese / English HTML editions from one task. Host and statistics modes also generate reports when saving and reporting are enabled, without a model.
-
-**Before sharing:** filtering changes the visible HTML view; the file still contains every embedded record. To share a subset, export and review visible CSV rows or a single-column TXT file. Preserve skipped strategies, unresolved conditions and failed queries as evidence gaps rather than calling them “no assets.”
-
-[Reports and maps](docs/USER_GUIDE_EN.md#reports) · [Export formats](docs/USER_GUIDE_EN.md#exports) · [Pagination and quota](docs/USER_GUIDE_EN.md#pagination)
+[Reports and maps](docs/USER_GUIDE_EN.md#reports) · [Export formats](docs/USER_GUIDE_EN.md#exports) · [Schedules and snapshots](docs/USER_GUIDE_EN.md#schedule)
 
 <a id="integrations"></a>
 <a id="mcp"></a>
 <a id="mcp-tools"></a>
-<a id="transports"></a>
 <a id="agent-install"></a>
 
-## Use FofaMap in your Agent
+## Connect your AI assistant
 
-**MCP provides tools; the Skill provides the workflow.** Your host model can understand the request and write reports without a separate FofaMap model key. Only delegation to the built-in FofaMap Agent needs its own model configuration. Installation does not supply a FOFA account or authorize scanning.
-
-After installing the application, run:
+MCP lets the client call tools. The Skill explains when to use them, how to respect limits and how to report findings. Importing a `.skill` file alone leaves the server disconnected. This example previews the changes for Codex from the extracted folder. [Check client support](docs/USER_GUIDE_EN.md#mcp) first. Pi requires a separate MCP bridge, and LM Studio needs a compatible loader for Skills.
 
 ```bash
-fofamap integrate --list
-fofamap integrate --agent codex --dry-run
-fofamap integrate --agent codex
+bash start.sh integrate --list
+bash start.sh integrate --agent codex --dry-run
 ```
 
-Replace `codex` with your host ID and install only the host you need. The installer merges configuration, keeps backups and uses absolute Python and server paths. Restart or refresh the host's MCP / Skill list afterward.
+In Windows PowerShell, use `.\start.bat` in place of `bash start.sh`. Replace `codex` with your client ID. Review the paths, then repeat the second command without `--dry-run` to install. Refresh or restart the client, inspect its tool list and run `bash start.sh integrate --agent codex --check-stale` to check the Skill. The local server check and a successful call inside the client verify different things.
 
-The [compatibility matrix](docs/AGENT_INTEGRATIONS.md) covers Codex, Cursor, Claude Code, OpenCode, LM Studio, WorkBuddy, ZCode, Pi, DeepSeek Harness and more. **Use the matrix and `integrate --list` for actual support boundaries**: some hosts need a bridge or manual loading. Generated configuration alone does not prove a working connection. Pi requires a separately selected MCP bridge; LM Studio has no native Skill loader.
-
-<details open>
-<summary>Copy to your Agent: download and install the application, MCP and Skill</summary>
-
-Give this prompt to an Agent with terminal and local configuration access. Clients without those permissions will need your assistance.
+<details>
+<summary>Copy these instructions to an assistant with terminal and configuration access</summary>
 
 ```text
-Install FofaMap 2.0.3, its MCP server and companion Skill for my current host.
-Official repository: https://github.com/asaotomo/FofaMap
-Read the official README, docs/AI_INSTALL.md and docs/AGENT_INTEGRATIONS.md first.
-Identify my OS, exact client and installation location; ask if unclear.
-Check existing installations. Download the complete source from the official
-2.0.3 Release and install in an isolated environment.
-Preserve and back up existing settings; modify only the current host.
-Choose its installer from integrate --list. For unsupported clients, consult
-official MCP/Skill documentation rather than guessing paths or claiming success.
-Let me enter the FOFA Key locally in the wizard, never in chat, command arguments
-or public files. Do not require a FofaMap model key when using the host's model.
-Check the version and quota-free MCP handshake. Then list tools inside the host,
-call fofa_validate_query and fofa_fields, and verify Skill version and content.
-Before an online query, confirm my authorized scope and quota; retrieve at most
-one record with liveness off. Do not automatically scan or expose ports.
-Report completed steps, required user actions and failed checks separately.
+Install FofaMap 2.0.3 from https://github.com/asaotomo/FofaMap/releases/tag/v2.0.3.
+Check for existing installations and verify the full ZIP against SHA256SUMS.
+Use the launcher in an isolated environment. Run the local installation check.
+Preview changes, back up existing settings and configure only this client.
+Verify the tools loaded in the client and check the installed Skill version and files.
+Leave credential entry to me in the local wizard. Do not read or print secrets.
+Skip online queries, direct connections and scans.
+Report verified steps, failures and any remaining manual work separately.
 ```
 
-[Full installation prompt and checks](docs/AI_INSTALL.md) · [Download the generic .skill package](agent-kit/fofamap.skill)
+[Client compatibility](docs/USER_GUIDE_EN.md#mcp) · [Download the portable Skill](https://github.com/asaotomo/FofaMap/releases/download/v2.0.3/fofamap.skill)
 
 </details>
 
-Run a local MCP handshake without consuming FOFA or model quota:
+<a id="quality"></a>
 
-```bash
-fofamap --version
-fofamap-mcp --check --expect-version 2.0.3
-fofamap integrate --agent codex --check-stale
+### Test the connection with three fictional rows
+
+Ask the client to call `fofa_inventory_quality` on the [three sample rows](agent-kit/skills/fofamap/references/inventory-quality.md) as of `2026-12-26` with a 90-day threshold. Expect **two distinct IDs**. Row 2 reveals a duplicate ID and conflicting owners. Row 3 has no owner and its evidence is stale. The tool itself returns counts and example row numbers without calling FOFA or a model. Redact real inventory data before submitting it.
+
+<details>
+<summary>Copy the test input for fofa_inventory_quality</summary>
+
+```json
+{
+  "records": [
+    {"asset_id":"A-07","owner":"Ops","source":"CMDB","observed_at":"2026-11-01"},
+    {"asset_id":"A-07","owner":"IT","source":"change log","observed_at":"2026-12-01"},
+    {"asset_id":"B-03","source":"CMDB","observed_at":"2026-02-01"}
+  ],
+  "as_of":"2026-12-26",
+  "stale_after_days":90
+}
 ```
 
-This checks the server process; verify loading inside the host separately. Local stdio is the default, with Streamable HTTP and legacy SSE available. See [transports and authentication](docs/USER_GUIDE_EN.md#transports) for service deployment.
+This checks the supplied records only. Ask the inventory owner to reconcile the conflicting entries before merging them.
 
+</details>
+
+<a id="transports"></a>
 <a id="rest-api"></a>
 <a id="schedule"></a>
-
-For internal systems, use [REST API / OpenAPI](docs/USER_GUIDE_EN.md#rest-api), [CLI parameters](docs/USER_GUIDE_EN.md#cli-reference) or [scheduled tasks](docs/USER_GUIDE_EN.md#schedule).
-
-<a id="query-language"></a>
-<a id="recipes"></a>
 <a id="cli-reference"></a>
+
+Local connections use stdio by default. Review [transports and authentication](docs/USER_GUIDE_EN.md#transports) before remote deployment. Internal systems can use the [REST API / OpenAPI](docs/USER_GUIDE_EN.md#rest-api) or [CLI](docs/USER_GUIDE_EN.md#cli-reference). Recurring reviews need a [scheduler worker](docs/USER_GUIDE_EN.md#schedule). Check scope, fields and dates before comparing snapshots.
+
+[All 37 MCP tools](docs/USER_GUIDE_EN.md#mcp-tools) · [Supported clients](docs/USER_GUIDE_EN.md#mcp) · [Report settings](docs/USER_GUIDE_EN.md#reports)
+
 <a id="troubleshooting"></a>
 <a id="upgrade"></a>
 <a id="install-repair-and-uninstall"></a>
 
-## Updates, maintenance and help
+## Updates and troubleshooting
 
-- **Check the version**: run `bash start.sh --version` in the extracted folder, or `.\start.bat --version` in Windows PowerShell. Expect `FofaMap, version 2.0.3`.
-- **Update**: installations made with the manager can use `fofamap --update` for the latest official stable Release. Use your original package manager for manual pip installations. Refresh your host and check the Skill afterward.
-- **Repair or remove**: reopen the installation manager. Removal preserves source, configuration and results. Remove host MCP / Skill entries separately with `fofamap integrate --agent <host> --uninstall`.
-- **No account / command not found**: explore the offline report first; real queries need a FOFA Key. Open a new terminal or use the local launcher. Run `fofamap --setup` to configure your account.
-- **Errors or empty results**: distinguish syntax, permission, quota and network errors from empty results. Host details and statistics depend on membership capabilities. Authentication failure is not zero assets.
-- **Configuration and keys**: keep them in your own environment. Do not upload `config/settings.yaml`, `.env`, databases, logs or unredacted reports.
+- **Setup stopped or command missing** — Reopen the local launcher, check folder permissions and inspect `results/install/`. Open a new terminal after registering a command.
+- **Empty results** — Check syntax, authentication, permissions, quota and network errors. Only a successful request returning zero matches supports a statement about that query.
+- **Upgrade or repair** — Close other FofaMap and MCP processes and back up settings and results. For a manager installation, `fofamap --update` fetches the latest stable release. For a manual pip installation, use the original installation method. Refresh your client and check the version and Skill afterward.
+- **Uninstall** — Reopen the manager. Source, credentials, settings, databases and reports remain on disk. Remove client integrations separately using the [maintenance guide](docs/USER_GUIDE_EN.md#upgrade).
 
-[Full FAQ](docs/USER_GUIDE_EN.md#troubleshooting) · [Update and removal details](docs/USER_GUIDE_EN.md#upgrade) · [Configuration](docs/USER_GUIDE_EN.md#configuration)
-
-<a id="scan"></a>
-<a id="evidence"></a>
 <a id="community"></a>
 
-Use FofaMap within your authorized scope. Review confidence, responses and sources against the actual environment. Include the version, OS and redacted reproduction details when reporting problems. Follow the [security policy](docs/SECURITY.md) for private disclosures.
+Use FofaMap only within your authorized scope. When reporting an issue, include the version, OS and redacted steps to reproduce it. Keep `config/settings.yaml`, `.env`, databases and original reports private. Revoke and rotate exposed keys. Report security concerns privately under the [security policy](docs/SECURITY.md).
 
-**[Hx0 Studio](https://hx0studio.com)** · [Issue tracker](https://github.com/asaotomo/FofaMap/issues) · [Community and acknowledgements](docs/USER_GUIDE_EN.md#community) · [Apache 2.0](LICENSE)
+**[Hx0 Studio](https://hx0studio.com)** · [FAQ](docs/USER_GUIDE_EN.md#troubleshooting) · [Issues](https://github.com/asaotomo/FofaMap/issues) · [Community and credits](docs/USER_GUIDE_EN.md#community) · [Apache 2.0](LICENSE)
